@@ -42,7 +42,98 @@ export interface CoreGridRecord {
   [key: string]: unknown;
 }
 
-export type BlockType = 'kpi' | 'table' | 'form' | 'kanban';
+export type BlockType = 'kpi' | 'table' | 'form' | 'kanban' | 'widget' | 'reusable';
+
+export type WidgetCategory =
+  | 'general'
+  | 'layout'
+  | 'navigation'
+  | 'data_entry'
+  | 'data_display'
+  | 'feedback'
+  | 'enterprise';
+
+export type RuntimeWidgetType =
+  // Enterprise Data Blocks
+  | 'kpi'
+  | 'table'
+  | 'form'
+  | 'kanban'
+  | 'reusable_instance'
+  // General (4)
+  | 'button'
+  | 'float_button'
+  | 'icon'
+  | 'typography'
+  // Layout (7)
+  | 'divider'
+  | 'flex'
+  | 'grid'
+  | 'layout'
+  | 'masonry'
+  | 'space'
+  | 'splitter'
+  // Navigation (7)
+  | 'anchor'
+  | 'breadcrumb'
+  | 'dropdown'
+  | 'menu'
+  | 'pagination'
+  | 'steps'
+  | 'tabs'
+  // Data Entry (18)
+  | 'autocomplete'
+  | 'cascader'
+  | 'checkbox'
+  | 'color_picker'
+  | 'date_picker'
+  | 'input'
+  | 'input_number'
+  | 'mentions'
+  | 'radio'
+  | 'rate'
+  | 'select'
+  | 'slider'
+  | 'switch'
+  | 'time_picker'
+  | 'transfer'
+  | 'tree_select'
+  | 'upload'
+  // Data Display (21 + chart & gauge)
+  | 'avatar'
+  | 'badge'
+  | 'calendar'
+  | 'card'
+  | 'carousel'
+  | 'collapse'
+  | 'descriptions'
+  | 'empty'
+  | 'image'
+  | 'list'
+  | 'popover'
+  | 'qrcode'
+  | 'segmented'
+  | 'statistic'
+  | 'tag'
+  | 'timeline'
+  | 'tooltip'
+  | 'tour'
+  | 'tree'
+  | 'treemap'
+  | 'chart'
+  | 'gauge'
+  // Feedback (11)
+  | 'alert'
+  | 'drawer'
+  | 'message'
+  | 'modal'
+  | 'notification'
+  | 'popconfirm'
+  | 'progress'
+  | 'result'
+  | 'skeleton'
+  | 'spin'
+  | 'watermark';
 
 export interface KpiBlockConfig {
   aggregation: 'count' | 'sum' | 'avg';
@@ -53,22 +144,81 @@ export interface KpiBlockConfig {
   format?: 'currency' | 'number';
 }
 
+export interface BlockStyleConfig {
+  backgroundColor?: string;
+  textColor?: string;
+  borderColor?: string;
+  borderRadius?: string;
+  padding?: string;
+  margin?: string;
+  shadow?: 'none' | 'sm' | 'md' | 'lg';
+  textAlign?: 'left' | 'center' | 'right';
+  fontSize?: string;
+  fontWeight?: string;
+  width?: string;
+  minHeight?: string;
+  className?: string;
+}
+
 export interface PageBlock {
   id: string;
   type: BlockType;
+  widgetType?: RuntimeWidgetType;
   title: string;
   collectionId: string;
+  /** Legacy 1..4 span used by 4-column grid; newer layouts use span24 (1..24) */
   colSpan?: 1 | 2 | 3 | 4;
+  /** 24-column grid span (1..24) for OutSystems/Grid responsive layouts */
+  span24?: number;
   visibleFields?: string[];
   kpiConfig?: KpiBlockConfig;
   kanbanGroupField?: string;
   showCreateButton?: boolean;
+  /** Arbitrary widget configuration (labels, options, chart series, action triggers, etc.) */
+  props?: Record<string, unknown>;
+  /** Nested child blocks for container widgets (Flex, Grid, Card, Space, Masonry, Form, Modal, Drawer, Watermark) */
+  children?: PageBlock[];
+  /** Named child slots for multi-slot widgets (Layout: header/sider/content/footer, Splitter: pane1/pane2, Tabs: tab_<key>, Collapse: panel_<key>) */
+  slots?: Record<string, PageBlock[]>;
+  /** Element-level visual styling */
+  styleConfig?: BlockStyleConfig;
+  /** Scoped CSS declarations for this element */
+  customCss?: string;
+  /** Reference ID when type === 'reusable' or widgetType === 'reusable_instance' */
+  reusableBlockId?: string;
+}
+
+export interface ReusableBlockDefinition {
+  id: string;
+  name: string;
+  description?: string;
+  category?: string;
+  rootBlock: PageBlock;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AppRuntimeTheme {
+  presetId: string;
+  name: string;
+  primaryColor: string;
+  accentColor: string;
+  canvasBg: string;
+  surfaceBg: string;
+  borderColor: string;
+  textColor: string;
+  mutedTextColor: string;
+  borderRadiusPx: number;
+  density: 'compact' | 'comfortable' | 'spacious';
+  fontFamily: 'inter' | 'system' | 'mono' | 'serif';
+  customCss: string;
 }
 
 export interface PageSchema {
   id: string;
   title: string;
   icon: string;
+  description?: string;
   blocks: PageBlock[];
 }
 
@@ -548,6 +698,8 @@ export interface CoreGridWorkspace {
   orgMembers?: OrgMember[];
   aclPolicies?: ScopedACLRule[];
   integrationConfigs?: IntegrationConfig[];
+  appTheme?: AppRuntimeTheme;
+  reusableBlocks?: ReusableBlockDefinition[];
   acl: RoleACLMap;
 }
 
@@ -558,6 +710,8 @@ export interface CommitDiffItem {
     | 'Workspace'
     | 'Collections'
     | 'Pages'
+    | 'Blocks'
+    | 'Theme'
     | 'Rules'
     | 'Flows'
     | 'Roles'
@@ -587,6 +741,7 @@ export interface WorkspaceCommit {
 export interface VersioningSettings {
   autoCommitEnabled: boolean;
   promptAfterChanges: number;
+  promptAfterSeconds: number;
   autoCommitAfterChanges: number;
   autoCommitIdleSeconds: number;
 }

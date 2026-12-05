@@ -304,7 +304,21 @@ export const VersioningTab: React.FC<VersioningTabProps> = ({
                   <span aria-hidden="true" className="text-slate-300">|</span>
 
                   <label className="inline-flex items-center gap-1.5 text-slate-600 whitespace-nowrap">
-                    <span>Prompt at</span>
+                    <span>Prompt after</span>
+                    <input
+                      type="number"
+                      min={5}
+                      max={3600}
+                      value={versionSettings.promptAfterSeconds}
+                      onChange={(e) =>
+                        onUpdateSettings({
+                          ...versionSettings,
+                          promptAfterSeconds: Math.max(5, Number(e.target.value) || 30),
+                        })
+                      }
+                      className="w-14 px-1.5 py-0.5 text-xs font-mono tabular-nums border border-slate-300 rounded bg-white text-center"
+                    />
+                    <span>s pending (min</span>
                     <input
                       type="number"
                       min={1}
@@ -313,12 +327,12 @@ export const VersioningTab: React.FC<VersioningTabProps> = ({
                       onChange={(e) =>
                         onUpdateSettings({
                           ...versionSettings,
-                          promptAfterChanges: Math.max(1, Number(e.target.value) || 5),
+                          promptAfterChanges: Math.max(1, Number(e.target.value) || 1),
                         })
                       }
                       className="w-12 px-1.5 py-0.5 text-xs font-mono tabular-nums border border-slate-300 rounded bg-white text-center"
                     />
-                    <span>changes</span>
+                    <span>diff)</span>
                   </label>
 
                   <label className="inline-flex items-center gap-1.5 text-slate-600 whitespace-nowrap">

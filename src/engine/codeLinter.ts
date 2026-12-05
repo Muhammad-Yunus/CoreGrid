@@ -14,7 +14,8 @@ export type CodeEditorLanguage =
   | 'template'
   | 'predicate'
   | 'yaml'
-  | 'json';
+  | 'json'
+  | 'css';
 
 export interface CodeLintContext {
   knownFields?: string[];
@@ -156,6 +157,42 @@ export function tokenizeCodeLine(line: string, language: CodeEditorLanguage): Hi
       tokens.push({ text: line.slice(lastIdx), kind: 'plain' });
     }
     return tokens;
+  }
+
+  if (language === 'css') {
+    const trimmed = line.trimStart();
+    if (trimmed.startsWith('/*') || trimmed.startsWith('*') || trimmed.startsWith('//')) {
+      return [{ text: line, kind: 'comment' }];
+    }
+    const propMatch = line.match(/^(\s*)([a-zA-Z-]+)(\s*:\s*)(.*)$/);
+    if (propMatch) {
+      const tokens: HighlightToken[] = [];
+      if (propMatch[1]) tokens.push({ text: propMatch[1], kind: 'plain' });
+      tokens.push({ text: propMatch[2], kind: 'key' });
+      tokens.push({ text: propMatch[3], kind: 'operator' });
+      const valRest = propMatch[4];
+      const valRegex = /(#[0-9a-fA-F]{3,8}\b)|(\b\d+(?:\.\d+)?(?:px|rem|em|%|vh|vw|s|ms)?\b)|('[^']*'|"[^"]*")|(--[A-Za-z0-9-_]+)|([;{}()])/g;
+      let lastIdx = 0;
+      let m: RegExpExecArray | null;
+      while ((m = valRegex.exec(valRest)) !== null) {
+        if (m.index > lastIdx) {
+          tokens.push({ text: valRest.slice(lastIdx, m.index), kind: 'plain' });
+        }
+        if (m[1] || m[3]) tokens.push({ text: m[0], kind: 'string' });
+        else if (m[2]) tokens.push({ text: m[0], kind: 'number' });
+        else if (m[4]) tokens.push({ text: m[0], kind: 'variable' });
+        else if (m[5]) tokens.push({ text: m[0], kind: 'operator' });
+        lastIdx = m.index + m[0].length;
+      }
+      if (lastIdx < valRest.length) {
+        tokens.push({ text: valRest.slice(lastIdx), kind: 'plain' });
+      }
+      return tokens;
+    }
+    if (trimmed.includes('{') || trimmed.includes('}')) {
+      return [{ text: line, kind: 'keyword' }];
+    }
+    return [{ text: line, kind: 'plain' }];
   }
 
   if (language === 'template') {
@@ -476,6 +513,64 @@ export function lintCodeByLanguage(
         }
       }
     });
+    return diagnostics;
+  }
+
+  if (language === 'css') {
+    const diagnostics: ScriptLintDiagnostic[] = [];
+    const lines = (value || '').split('\n');
+    let braceBalance = 0;
+    lines.forEach((lineText, idx) => {
+      const lineNo = idx + 1;
+      const lower = lineText.toLowerCase();
+      if (/(@import|expression\s*\(|javascript:|<\/style|<script)/i.test(lower)) {
+        diagnostics.push({
+          line: lineNo,
+          severity: 'error',
+          rule: 'css-security',
+          message: 'Unsafe CSS directive (@import, expression, javascript:, or HTML tag) is blocked.',
+        });
+      }
+      for (const ch of lineText) {
+        if (ch === '{') braceBalance++;
+        if (ch === '}') braceBalance--;
+        if (braceBalance < 0) {
+          diagnostics.push({
+            line: lineNo,
+            severity: 'error',
+            rule: 'css-braces',
+            message: 'Unexpected closing "}" without matching "{".',
+          });
+          braceBalance = 0;
+        }
+      }
+      const trimmed = lineText.trim();
+      if (
+        trimmed &&
+        !trimmed.startsWith('/*') &&
+        !trimmed.startsWith('*') &&
+        !trimmed.endsWith('{') &&
+        !trimmed.endsWith('}') &&
+        trimmed.includes(':') &&
+        !trimmed.endsWith(';') &&
+        !trimmed.includes('*/')
+      ) {
+        diagnostics.push({
+          line: lineNo,
+          severity: 'warning',
+          rule: 'css-semicolon',
+          message: 'CSS property declaration should end with ";".',
+        });
+      }
+    });
+    if (braceBalance > 0) {
+      diagnostics.push({
+        line: lines.length,
+        severity: 'error',
+        rule: 'css-braces',
+        message: 'Unclosed "{" block in CSS stylesheet.',
+      });
+    }
     return diagnostics;
   }
 

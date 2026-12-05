@@ -18,3 +18,23 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+.cg-grid-24 {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+}
+
+.cg-grid-24 > .cg-grid-item {
+  grid-column: span var(--cg-span, 24) / span var(--cg-span, 24);
+}
+
+@media (max-width: 767px) {
+  .cg-grid-24 > .cg-grid-item {
+    grid-column: span 24 / span 24;
+  }
+}
+
+.cg-viewport-mobile .cg-grid-24 > .cg-grid-item {
+  grid-column: span 24 / span 24;
+}
+

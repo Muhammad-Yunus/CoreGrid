@@ -8,9 +8,10 @@ import {
 
 export const DEFAULT_VERSIONING_SETTINGS: VersioningSettings = {
   autoCommitEnabled: true,
-  promptAfterChanges: 5,
+  promptAfterChanges: 1,
+  promptAfterSeconds: 30,
   autoCommitAfterChanges: 12,
-  autoCommitIdleSeconds: 45,
+  autoCommitIdleSeconds: 90,
 };
 
 export function generateShortHash(): string {
@@ -176,6 +177,27 @@ export function computeWorkspaceDiff(
   );
   changeCount += pageDiff.count;
   items.push(...pageDiff.items);
+
+  // Reusable Blocks
+  const blockDiff = diffById(
+    base.reusableBlocks,
+    current.reusableBlocks,
+    'Blocks',
+    (b) => b.name || b.id
+  );
+  changeCount += blockDiff.count;
+  items.push(...blockDiff.items);
+
+  // App Theme & CSS
+  if (stableStringify(base.appTheme ?? null) !== stableStringify(current.appTheme ?? null)) {
+    changeCount += 1;
+    items.push({
+      section: 'Theme',
+      action: 'modified',
+      target: 'App Theme & CSS',
+      detail: 'Updated App Runtime theme tokens or custom CSS',
+    });
+  }
 
   // Decision Tables / Rules
   const ruleDiff = diffById(

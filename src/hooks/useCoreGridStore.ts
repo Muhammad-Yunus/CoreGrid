@@ -133,6 +133,10 @@ function loadInitialVersionSettings(): VersioningSettings {
           typeof parsed.promptAfterChanges === 'number' && parsed.promptAfterChanges >= 1
             ? parsed.promptAfterChanges
             : DEFAULT_VERSIONING_SETTINGS.promptAfterChanges,
+        promptAfterSeconds:
+          typeof parsed.promptAfterSeconds === 'number' && parsed.promptAfterSeconds >= 5
+            ? parsed.promptAfterSeconds
+            : DEFAULT_VERSIONING_SETTINGS.promptAfterSeconds,
         autoCommitAfterChanges:
           typeof parsed.autoCommitAfterChanges === 'number' && parsed.autoCommitAfterChanges >= 2
             ? parsed.autoCommitAfterChanges
@@ -165,7 +169,8 @@ export function useCoreGridStore() {
 
   const [commitModalOpen, setCommitModalOpen] = useState(false);
   const [commitPromptTriggered, setCommitPromptTriggered] = useState(false);
-  const [snoozedAtCountByWs, setSnoozedAtCountByWs] = useState<Record<string, number>>({});
+  const [dirtySinceByWs, setDirtySinceByWs] = useState<Record<string, number>>({});
+  const [snoozedUntilByWs, setSnoozedUntilByWs] = useState<Record<string, number>>({});
   const [lastAutoCommitNotice, setLastAutoCommitNotice] = useState<{
     commitId: string;
     message: string;
@@ -292,7 +297,13 @@ export function useCoreGridStore() {
     return computeWorkspaceDiff(headCommit.snapshot, activeWorkspace);
   }, [headCommit, activeWorkspace]);
 
+  const workingDiffRef = useRef(workingDiff);
+  workingDiffRef.current = workingDiff;
+
   const uncommittedCount = workingDiff.changeCount;
+  const hasPendingDiff = Boolean(
+    headCommit && workingDiff.changeCount > 0 && workingDiff.items.length > 0
+  );
   const suggestedCommitMessage = useMemo(
     () => suggestCommitMessage(workingDiff.items, workingDiff.changeCount),
     [workingDiff]
@@ -343,7 +354,18 @@ export function useCoreGridStore() {
         };
       });
 
-      setSnoozedAtCountByWs((prev) => ({ ...prev, [ws.id]: 0 }));
+      setDirtySinceByWs((prev) => {
+        if (!(ws.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[ws.id];
+        return next;
+      });
+      setSnoozedUntilByWs((prev) => {
+        if (!(ws.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[ws.id];
+        return next;
+      });
       setCommitModalOpen(false);
       setCommitPromptTriggered(false);
 
@@ -397,7 +419,18 @@ export function useCoreGridStore() {
         };
       });
 
-      setSnoozedAtCountByWs((prev) => ({ ...prev, [activeWorkspace.id]: 0 }));
+      setDirtySinceByWs((prev) => {
+        if (!(activeWorkspace.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[activeWorkspace.id];
+        return next;
+      });
+      setSnoozedUntilByWs((prev) => {
+        if (!(activeWorkspace.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[activeWorkspace.id];
+        return next;
+      });
       setCommitModalOpen(false);
       setCommitPromptTriggered(false);
       return true;
@@ -405,41 +438,94 @@ export function useCoreGridStore() {
     [activeWorkspace.id, versionBranches, actorLabel]
   );
 
+  const openCommitModal = useCallback(() => {
+    setCommitPromptTriggered(false);
+    setCommitModalOpen(true);
+  }, []);
+
+  const closeCommitModal = useCallback(() => {
+    setCommitModalOpen(false);
+    setCommitPromptTriggered(false);
+  }, []);
+
   const snoozeCommitPrompt = useCallback(() => {
-    setSnoozedAtCountByWs((prev) => ({
+    const periodMs = Math.max(5, versionSettings.promptAfterSeconds) * 1000;
+    setSnoozedUntilByWs((prev) => ({
       ...prev,
-      [activeWorkspace.id]: uncommittedCount,
+      [activeWorkspace.id]: Date.now() + periodMs,
     }));
     setCommitModalOpen(false);
     setCommitPromptTriggered(false);
-  }, [activeWorkspace.id, uncommittedCount]);
+  }, [activeWorkspace.id, versionSettings.promptAfterSeconds]);
 
-  // Prompt popup trigger after user reaches threshold changes (debounced so typing isn't interrupted)
+  // Track when pending changes start and auto-clear prompt state if workspace becomes clean
   useEffect(() => {
-    if (uncommittedCount === 0) {
+    const wsId = activeWorkspace.id;
+    if (!hasPendingDiff) {
+      setDirtySinceByWs((prev) => {
+        if (!(wsId in prev)) return prev;
+        const next = { ...prev };
+        delete next[wsId];
+        return next;
+      });
+      setSnoozedUntilByWs((prev) => {
+        if (!(wsId in prev)) return prev;
+        const next = { ...prev };
+        delete next[wsId];
+        return next;
+      });
       setCommitPromptTriggered(false);
+      if (commitPromptTriggered) {
+        setCommitModalOpen(false);
+      }
       return;
     }
-    const snoozedAt = snoozedAtCountByWs[activeWorkspace.id] ?? 0;
-    const deltaSinceSnooze = uncommittedCount - snoozedAt;
 
-    if (
-      !commitModalOpen &&
-      uncommittedCount >= versionSettings.promptAfterChanges &&
-      deltaSinceSnooze >= versionSettings.promptAfterChanges
-    ) {
-      const timer = window.setTimeout(() => {
+    setDirtySinceByWs((prev) => {
+      if (prev[wsId]) return prev;
+      return { ...prev, [wsId]: Date.now() };
+    });
+  }, [hasPendingDiff, activeWorkspace.id, commitPromptTriggered]);
+
+  // Prompt popup ONLY when actual pending diffs exist AND have remained uncommitted past promptAfterSeconds
+  useEffect(() => {
+    const wsId = activeWorkspace.id;
+    const minChanges = Math.max(1, versionSettings.promptAfterChanges);
+
+    if (!hasPendingDiff || uncommittedCount < minChanges || commitModalOpen) {
+      return;
+    }
+
+    const dirtySince = dirtySinceByWs[wsId];
+    if (!dirtySince) {
+      return;
+    }
+
+    const periodMs = Math.max(5, versionSettings.promptAfterSeconds) * 1000;
+    const snoozedUntil = snoozedUntilByWs[wsId] ?? 0;
+    const periodTarget = Math.max(dirtySince + periodMs, snoozedUntil);
+    const quietTarget = lastEditAtRef.current + 1200;
+    const triggerAt = Math.max(periodTarget, quietTarget);
+    const waitMs = Math.max(250, triggerAt - Date.now());
+
+    const timer = window.setTimeout(() => {
+      const latestDiff = workingDiffRef.current;
+      if (latestDiff.changeCount >= minChanges && latestDiff.items.length > 0) {
         setCommitPromptTriggered(true);
         setCommitModalOpen(true);
-      }, 1100);
-      return () => window.clearTimeout(timer);
-    }
+      }
+    }, waitMs);
+
+    return () => window.clearTimeout(timer);
   }, [
-    uncommittedCount,
-    snoozedAtCountByWs,
     activeWorkspace.id,
+    hasPendingDiff,
+    uncommittedCount,
+    dirtySinceByWs,
+    snoozedUntilByWs,
     commitModalOpen,
     versionSettings.promptAfterChanges,
+    versionSettings.promptAfterSeconds,
   ]);
 
   // Auto-commit engine (by high change count OR idle timeout)
@@ -543,7 +629,18 @@ export function useCoreGridStore() {
     setActiveWorkspaceId(fresh.id);
     setActiveRoleState('Admin');
     setActiveMemberId('');
-    setSnoozedAtCountByWs((prev) => ({ ...prev, [fresh.id]: 0 }));
+    setDirtySinceByWs((prev) => {
+      if (!(fresh.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[fresh.id];
+      return next;
+    });
+    setSnoozedUntilByWs((prev) => {
+      if (!(fresh.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[fresh.id];
+      return next;
+    });
     setCommitModalOpen(false);
     setCommitPromptTriggered(false);
   };
@@ -575,6 +672,8 @@ export function useCoreGridStore() {
     rollbackToCommit,
     commitModalOpen,
     setCommitModalOpen,
+    openCommitModal,
+    closeCommitModal,
     commitPromptTriggered,
     snoozeCommitPrompt,
     lastAutoCommitNotice,

@@ -18,6 +18,7 @@ interface CommitModalProps {
   suggestedMessage: string;
   authorLabel: string;
   autoCommitEnabled: boolean;
+  promptAfterSeconds?: number;
   onCommit: (message: string) => void;
   onAutoCommitNow: () => void;
   onSnooze: () => void;
@@ -33,6 +34,7 @@ export const CommitModal: React.FC<CommitModalProps> = ({
   suggestedMessage,
   authorLabel,
   autoCommitEnabled,
+  promptAfterSeconds = 30,
   onCommit,
   onAutoCommitNow,
   onSnooze,
@@ -48,6 +50,7 @@ export const CommitModal: React.FC<CommitModalProps> = ({
   }, [isOpen, suggestedMessage]);
 
   if (!isOpen) return null;
+  if (isAutoPrompt && (uncommittedCount === 0 || diffItems.length === 0)) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -110,11 +113,12 @@ export const CommitModal: React.FC<CommitModalProps> = ({
                 />
                 <div className="space-y-1">
                   <p className="font-semibold">
-                    Kamu belum commit setelah melakukan perubahan sebanyak{' '}
+                    Kamu memiliki{' '}
                     <span className="font-mono tabular-nums underline">
                       {uncommittedCount}
                     </span>{' '}
-                    perubahan.
+                    perubahan (diff) yang belum di-commit
+                    {isAutoPrompt ? ` melewati periode ${promptAfterSeconds} detik` : ''}.
                   </p>
                   <p className="opacity-85">
                     Simpan snapshot versi sekarang agar perubahan bisa di-track atau di-rollback kapan saja.

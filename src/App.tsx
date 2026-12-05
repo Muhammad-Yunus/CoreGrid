@@ -88,7 +88,8 @@ export default function App() {
     commitWorkspaceChanges,
     rollbackToCommit,
     commitModalOpen,
-    setCommitModalOpen,
+    openCommitModal,
+    closeCommitModal,
     commitPromptTriggered,
     snoozeCommitPrompt,
     lastAutoCommitNotice,
@@ -228,7 +229,7 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setCommitModalOpen(true)}
+              onClick={openCommitModal}
               title={
                 uncommittedCount > 0
                   ? `${uncommittedCount} uncommitted change(s) — click to commit`
@@ -332,17 +333,21 @@ export default function App() {
 
         {/* Commit & Uncommitted Changes Prompt Modal */}
         <CommitModal
-          isOpen={commitModalOpen}
+          isOpen={
+            commitModalOpen &&
+            (!commitPromptTriggered || (uncommittedCount > 0 && workingDiff.items.length > 0))
+          }
           isAutoPrompt={commitPromptTriggered}
           uncommittedCount={uncommittedCount}
           diffItems={workingDiff.items}
           suggestedMessage={suggestedCommitMessage}
           authorLabel={actorLabel}
           autoCommitEnabled={versionSettings.autoCommitEnabled}
+          promptAfterSeconds={versionSettings.promptAfterSeconds}
           onCommit={(msg) => commitWorkspaceChanges(msg, 'manual')}
           onAutoCommitNow={() => commitWorkspaceChanges(undefined, 'autocommit')}
           onSnooze={snoozeCommitPrompt}
-          onClose={() => setCommitModalOpen(false)}
+          onClose={closeCommitModal}
           onOpenVersioningTab={() => {
             setMode('studio');
             setStudioTab('versioning');
