@@ -1,0 +1,505 @@
+export type FieldType =
+  | 'string'
+  | 'text'
+  | 'number'
+  | 'currency'
+  | 'boolean'
+  | 'date'
+  | 'datetime'
+  | 'email'
+  | 'url'
+  | 'enum'
+  | 'json'
+  | 'relation';
+
+export interface CollectionField {
+  name: string;
+  label: string;
+  type: FieldType;
+  required?: boolean;
+  unique?: boolean;
+  options?: string[];
+  relationCollectionId?: string;
+  relationDisplayField?: string;
+  defaultValue?: string | number | boolean;
+  placeholder?: string;
+  description?: string;
+  min?: number;
+  max?: number;
+  currencyCode?: string;
+}
+
+export interface CollectionSchema {
+  id: string;
+  name: string;
+  displayField: string;
+  description?: string;
+  fields: CollectionField[];
+}
+
+export interface CoreGridRecord {
+  id: string;
+  [key: string]: unknown;
+}
+
+export type BlockType = 'kpi' | 'table' | 'form' | 'kanban';
+
+export interface KpiBlockConfig {
+  aggregation: 'count' | 'sum' | 'avg';
+  field?: string;
+  filterField?: string;
+  filterValue?: string;
+  unit?: string;
+  format?: 'currency' | 'number';
+}
+
+export interface PageBlock {
+  id: string;
+  type: BlockType;
+  title: string;
+  collectionId: string;
+  colSpan?: 1 | 2 | 3 | 4;
+  visibleFields?: string[];
+  kpiConfig?: KpiBlockConfig;
+  kanbanGroupField?: string;
+  showCreateButton?: boolean;
+}
+
+export interface PageSchema {
+  id: string;
+  title: string;
+  icon: string;
+  blocks: PageBlock[];
+}
+
+export type RuleOperator =
+  | '<='
+  | '<'
+  | '>'
+  | '>='
+  | '=='
+  | '!='
+  | 'in'
+  | 'not_in'
+  | 'between'
+  | 'contains'
+  | 'is_empty'
+  | 'is_not_empty';
+
+export type AggregateKind = 'lookup' | 'count' | 'sum' | 'avg' | 'min' | 'max';
+
+export type AggregateFilterOperator = '==' | '!=' | '>' | '<' | '>=' | '<=' | 'in' | 'contains';
+
+export interface RuleAggregateFilter {
+  id: string;
+  field: string;
+  operator: AggregateFilterOperator;
+  valueSource: 'static' | 'record_field';
+  value: string;
+}
+
+export interface RuleAggregateSource {
+  id: string;
+  alias: string;
+  kind: AggregateKind;
+  sourceCollectionId: string;
+  targetField?: string;
+  filters: RuleAggregateFilter[];
+}
+
+export interface DecisionCondition {
+  id: string;
+  field: string;
+  operator: RuleOperator;
+  compareToType?: 'static' | 'variable';
+  value: string;
+}
+
+export interface DecisionOutput {
+  field: string;
+  value: string;
+}
+
+export type RuleActionType =
+  | 'set_field'
+  | 'mutate_record'
+  | 'trigger_flow'
+  | 'control_flow'
+  | 'reject_save';
+
+export type FlowControlAction = 'skip' | 'close' | 'terminate';
+
+export interface RuleAction {
+  id: string;
+  type: RuleActionType;
+  field?: string;
+  value?: string;
+  targetCollectionId?: string;
+  operation?: 'create' | 'update';
+  matchField?: string;
+  matchValueExpr?: string;
+  targetField?: string;
+  flowId?: string;
+  flowPayloadTemplate?: string;
+  controlAction?: FlowControlAction;
+  controlTargetMode?: 'bound_record' | 'process_id' | 'node_transaction_id';
+  controlTargetExpr?: string;
+  controlFlowId?: string;
+  controlNote?: string;
+  rejectMessage?: string;
+}
+
+export interface DecisionRuleRow {
+  id: string;
+  name: string;
+  enabled?: boolean;
+  conditions: DecisionCondition[];
+  outputs: DecisionOutput[];
+  actions?: RuleAction[];
+}
+
+export interface DecisionTableSchema {
+  id: string;
+  name: string;
+  collectionId: string;
+  hookEvent: 'beforeSave' | 'onCreate' | 'onUpdate' | 'onDelete';
+  hitPolicy?: 'first_match' | 'all_matches';
+  description?: string;
+  aggregates?: RuleAggregateSource[];
+  rules: DecisionRuleRow[];
+}
+
+export type FlowNodeType =
+  | 'trigger'
+  | 'rule_eval'
+  | 'condition'
+  | 'function'
+  | 'transform'
+  | 'split'
+  | 'batch'
+  | 'delay'
+  | 'wait'
+  | 'subflow'
+  | 'approval_wait'
+  | 'webhook'
+  | 'mqtt_out'
+  | 'telegram'
+  | 'email'
+  | 'notification'
+  | 'record_mutate'
+  | 'audit_log'
+  | 'debug';
+
+export interface FlowNode {
+  id: string;
+  stepNumber: number;
+  type: FlowNodeType;
+  label: string;
+  position: { x: number; y: number };
+  config: Record<string, unknown>;
+}
+
+export type FlowBranchLabel =
+  | 'True'
+  | 'False'
+  | 'Approved'
+  | 'Rejected'
+  | 'Default'
+  | (string & {});
+
+export type SwitchCaseOperator =
+  | '=='
+  | '!='
+  | '>'
+  | '>='
+  | '<'
+  | '<='
+  | 'contains'
+  | 'in'
+  | 'expr';
+
+export interface SwitchCaseRule {
+  id: string;
+  label: string;
+  operator: SwitchCaseOperator;
+  value: string;
+}
+
+export interface FlowEdge {
+  id: string;
+  source: string;
+  target: string;
+  branchLabel?: FlowBranchLabel;
+}
+
+export type FlowTriggerEvent =
+  | 'onCreate'
+  | 'onUpdate'
+  | 'onDelete'
+  | 'onRuleMatch'
+  | 'http_in'
+  | 'webhook_in'
+  | 'mqtt_in'
+  | 'manual';
+
+export interface FlowSchema {
+  id: string;
+  name: string;
+  collectionId: string;
+  triggerEvent: FlowTriggerEvent;
+  triggerRuleTableId?: string;
+  triggerRuleId?: string;
+  enabled: boolean;
+  nodes: FlowNode[];
+  edges: FlowEdge[];
+}
+
+export type StepStatus = 'SUCCESS' | 'FAILED' | 'SKIPPED' | 'WAITING';
+
+export interface NodeRedMessage {
+  _msgid: string;
+  topic: string;
+  payload: unknown;
+  meta?: {
+    collectionId?: string;
+    recordId?: string;
+    event?: string;
+    actorRole?: RoleId;
+    transactionId?: string;
+    flowId?: string;
+    flow_process_id?: string;
+    flow_node_transaction_id?: string;
+  };
+  _parts?: {
+    id: string;
+    index: number;
+    count: number;
+  };
+  [key: string]: unknown;
+}
+
+export interface DebugMessageEntry {
+  id: string;
+  timestamp: string;
+  flowId: string;
+  flowName: string;
+  nodeId: string;
+  nodeLabel: string;
+  level: 'info' | 'warn' | 'error';
+  topic: string;
+  propertyPath: string;
+  data: unknown;
+}
+
+export interface PendingApprovalTask {
+  id: string;
+  runLogId: string;
+  flow_process_id?: string;
+  flow_node_transaction_id?: string;
+  flowId: string;
+  flowName: string;
+  nodeId: string;
+  nodeLabel: string;
+  collectionId: string;
+  recordId: string;
+  recordSummary: string;
+  assigneeRole: RoleId | 'Any';
+  assigneeGroupId?: string;
+  assigneeGroupName?: string;
+  cascadeChildGroups?: boolean;
+  assigneePositionId?: string;
+  assigneePositionTitle?: string;
+  aclAligned?: boolean;
+  aclAlignmentNote?: string;
+  waitMode: 'manual_or_status' | 'manual_only' | 'status_only';
+  watchField: string;
+  approveStatusValue: string;
+  rejectStatusValue: string;
+  instructions: string;
+  pausedMsg: NodeRedMessage;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'SKIPPED' | 'CLOSED' | 'TERMINATED';
+  createdAt: string;
+  resolvedAt?: string;
+  resolvedBy?: string;
+  resolutionNote?: string;
+}
+
+export interface WaitingNodeTask {
+  id: string;
+  runLogId: string;
+  flow_process_id: string;
+  flow_node_transaction_id: string;
+  flowId: string;
+  flowName: string;
+  nodeId: string;
+  nodeLabel: string;
+  collectionId: string;
+  recordId: string;
+  recordSummary: string;
+  waitUntilExpr: string;
+  waitUntilIso: string;
+  pausedMsg: NodeRedMessage;
+  status: 'WAITING' | 'COMPLETED' | 'SKIPPED' | 'CLOSED' | 'TERMINATED';
+  createdAt: string;
+  resolvedAt?: string;
+  resolvedBy?: string;
+  resolutionAction?: FlowControlAction | 'timer_elapsed';
+  resolutionNote?: string;
+}
+
+export interface StepExecutionLog {
+  nodeId: string;
+  nodeLabel: string;
+  nodeType: FlowNodeType;
+  flow_node_transaction_id?: string;
+  status: StepStatus;
+  startedAt: string;
+  durationMs: number;
+  inputJson: Record<string, unknown>;
+  outputJson: Record<string, unknown>;
+}
+
+export interface FlowRunLog {
+  id: string;
+  flow_process_id?: string;
+  flowId: string;
+  flowName: string;
+  recordId: string;
+  triggerEvent: FlowTriggerEvent;
+  triggeredBy?: string;
+  transactionId?: string;
+  idempotencyKey?: string;
+  deduplicatedTriggers?: string[];
+  status: 'SUCCESS' | 'FAILED' | 'WAITING_APPROVAL' | 'WAITING' | 'TERMINATED';
+  startedAt: string;
+  completedAt: string;
+  steps: StepExecutionLog[];
+}
+
+export type RoleId = string;
+
+export interface RoleDefinition {
+  id: string;
+  name: string;
+  description?: string;
+  rank: number;
+  isSystem?: boolean;
+}
+
+export type OrgGroupLevel = 'entity' | 'division' | 'department' | 'team' | 'unit';
+
+export interface OrgGroup {
+  id: string;
+  code: string;
+  name: string;
+  level: OrgGroupLevel;
+  parentGroupId: string | null;
+  description?: string;
+}
+
+export interface OrgPosition {
+  id: string;
+  code: string;
+  title: string;
+  levelRank: number;
+  groupId?: string;
+  defaultRoleId?: string;
+  description?: string;
+}
+
+export interface OrgMember {
+  id: string;
+  employeeName: string;
+  email?: string;
+  roleId: RoleId;
+  groupId: string;
+  positionId: string;
+  extraGroupIds?: string[];
+}
+
+export interface ActorContext {
+  roleId: RoleId;
+  memberId?: string;
+  employeeName?: string;
+  groupId?: string;
+  positionId?: string;
+}
+
+export interface CollectionACL {
+  canCreate: boolean;
+  canRead: boolean;
+  canUpdate: boolean;
+  canDelete: boolean;
+  rowFilter: string;
+  hiddenFields: string[];
+  readOnlyFields: string[];
+}
+
+export interface ScopedACLRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  priority: number;
+  collectionId: string;
+  roleIds: string[];
+  groupIds: string[];
+  cascadeChildGroups: boolean;
+  positionIds: string[];
+  effect: 'allow' | 'restrict';
+  canRead?: boolean;
+  canCreate?: boolean;
+  canUpdate?: boolean;
+  canDelete?: boolean;
+  rowFilter: string;
+  hiddenFields: string[];
+  readOnlyFields: string[];
+}
+
+export type RoleACLMap = Record<string, Record<string, CollectionACL>>;
+
+export type IntegrationKind = 'telegram' | 'email' | 'webhook' | 'mqtt_out' | 'notification';
+
+export interface EncryptedSecretEnvelope {
+  alg: 'AES-GCM-256';
+  iv: string;
+  ciphertext: string;
+  maskedPreview: string;
+  keyFingerprint: string;
+  updatedAt: string;
+}
+
+export interface IntegrationConfig {
+  id: string;
+  kind: IntegrationKind;
+  name: string;
+  description?: string;
+  enabled: boolean;
+  /** Non-sensitive connection metadata (hosts, ports, chat IDs, channels, endpoints, auth mode) */
+  settings: Record<string, string | number | boolean>;
+  /** AES-256-GCM encrypted credentials keyed by secret field name (e.g., botToken, password, apiKey, webhookUrl) */
+  encryptedSecrets: Record<string, EncryptedSecretEnvelope>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CoreGridWorkspace {
+  id: string;
+  name: string;
+  description: string;
+  collections: CollectionSchema[];
+  records: Record<string, CoreGridRecord[]>;
+  pages: PageSchema[];
+  decisionTables: DecisionTableSchema[];
+  flows: FlowSchema[];
+  executionLogs: FlowRunLog[];
+  pendingApprovals?: PendingApprovalTask[];
+  waitingTasks?: WaitingNodeTask[];
+  debugLogs?: DebugMessageEntry[];
+  roles?: RoleDefinition[];
+  orgGroups?: OrgGroup[];
+  positions?: OrgPosition[];
+  orgMembers?: OrgMember[];
+  aclPolicies?: ScopedACLRule[];
+  integrationConfigs?: IntegrationConfig[];
+  acl: RoleACLMap;
+}

@@ -1,0 +1,6 @@
+{
+  "name": "CoreGrid",
+  "description": "Metadata-driven low-code meta-platform with dynamic runtime blocks, decision table rule engine, visual DAG flow replay, and GitOps YAML.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

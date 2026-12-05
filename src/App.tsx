@@ -1,0 +1,236 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, ChevronDown, Grid2x2, Plus, RotateCcw } from 'lucide-react';
+import { AppRuntime } from './components/runtime/AppRuntime';
+import { PlatformStudio, StudioTab } from './components/studio/PlatformStudio';
+import { useCoreGridStore } from './hooks/useCoreGridStore';
+import { RoleId } from './types/coregrid';
+
+type PlatformMode = 'runtime' | 'studio';
+
+interface ErrorBoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+class CoreGridErrorBoundary extends React.Component<
+  { children: React.ReactNode; onReset: () => void },
+  ErrorBoundaryState
+> {
+  constructor(props: { children: React.ReactNode; onReset: () => void }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { hasError: true, message: error.message || 'Unexpected rendering error' };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+          <div className="bg-white border border-slate-200 rounded-xl p-8 max-w-md w-full text-center space-y-4">
+            <AlertTriangle className="w-8 h-8 text-rose-600 mx-auto" />
+            <h1 className="text-lg font-semibold text-slate-900">Workspace Recovery</h1>
+            <p className="text-xs text-slate-600">{this.state.message}</p>
+            <button
+              type="button"
+              onClick={() => {
+                this.props.onReset();
+                this.setState({ hasError: false, message: '' });
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Reset Demo Workspace
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+export default function App() {
+  const {
+    workspaces,
+    activeWorkspace,
+    setActiveWorkspaceId,
+    activeRole,
+    setActiveRole,
+    updateActiveWorkspace,
+    createNewBlankWorkspace,
+    resetDemo,
+  } = useCoreGridStore();
+
+  const [mode, setMode] = useState<PlatformMode>('runtime');
+  const [studioTab, setStudioTab] = useState<StudioTab>('data_modeler');
+  const [wsMenuOpen, setWsMenuOpen] = useState(false);
+  const wsMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (wsMenuRef.current && !wsMenuRef.current.contains(e.target as Node)) {
+        setWsMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  return (
+    <CoreGridErrorBoundary onReset={resetDemo}>
+      <div className="min-h-screen h-screen flex flex-col bg-slate-50 text-slate-900 overflow-hidden">
+        {/* Top Global Platform Bar */}
+        <header className="h-14 shrink-0 bg-white border-b border-slate-200 px-5 flex items-center justify-between gap-4 z-30">
+          {/* Left: Brand + Workspace Switcher */}
+          <div className="flex items-center gap-4 min-w-0">
+            <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
+              <div className="w-7 h-7 rounded-md bg-slate-900 text-white flex items-center justify-center">
+                <Grid2x2 className="w-4 h-4" />
+              </div>
+              <span className="text-base font-bold tracking-tight text-slate-900 font-display">
+                CoreGrid
+              </span>
+            </div>
+
+            <div className="h-5 w-px bg-slate-200 hidden sm:block" />
+
+            {/* Workspace Switcher Dropdown */}
+            <div className="relative" ref={wsMenuRef}>
+              <button
+                type="button"
+                onClick={() => setWsMenuOpen((p) => !p)}
+                className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors max-w-[230px]"
+              >
+                <span className="truncate">{activeWorkspace.name}</span>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              </button>
+
+              {wsMenuOpen && (
+                <div className="absolute left-0 mt-1.5 w-64 bg-white border border-slate-200 rounded-lg shadow-lg py-1.5 z-50">
+                  <div className="px-3 py-1 text-[11px] font-semibold text-slate-400">
+                    Workspaces
+                  </div>
+                  {workspaces.map((ws) => (
+                    <button
+                      key={ws.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveWorkspaceId(ws.id);
+                        setWsMenuOpen(false);
+                      }}
+                      className={`w-full text-left px-3 py-2 text-xs flex items-center justify-between hover:bg-slate-50 ${
+                        ws.id === activeWorkspace.id
+                          ? 'font-semibold text-blue-600 bg-blue-50/40'
+                          : 'text-slate-700'
+                      }`}
+                    >
+                      <span className="truncate">{ws.name}</span>
+                      <span className="font-mono text-[10px] text-slate-400 ml-2">
+                        {ws.collections.length} col
+                      </span>
+                    </button>
+                  ))}
+
+                  <div className="my-1 border-t border-slate-100" />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      createNewBlankWorkspace();
+                      setWsMenuOpen(false);
+                    }}
+                    className="w-full text-left px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-blue-600" />
+                    <span>+ Blank Workspace</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetDemo();
+                      setWsMenuOpen(false);
+                    }}
+                    className="w-full text-left px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
+                    <span>Reset Demo</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Center: Primary Mode Switch */}
+          <div className="flex items-center p-1 bg-slate-100 border border-slate-200 rounded-lg shrink-0">
+            <button
+              type="button"
+              onClick={() => setMode('runtime')}
+              className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                mode === 'runtime'
+                  ? 'bg-white text-slate-900 shadow-xs border border-slate-200/80'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              App Runtime
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('studio')}
+              className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                mode === 'studio'
+                  ? 'bg-white text-blue-700 shadow-xs border border-blue-200'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Platform Studio
+            </button>
+          </div>
+
+          {/* Right: Role Simulator Dropdown */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <label htmlFor="role-sim" className="text-xs text-slate-500 hidden md:inline">
+              Role:
+            </label>
+            <select
+              id="role-sim"
+              value={activeRole}
+              onChange={(e) => setActiveRole(e.target.value as RoleId)}
+              className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-md text-slate-800 focus:outline-none focus:border-blue-500 whitespace-nowrap"
+            >
+              <option value="Admin">Admin</option>
+              <option value="Manager">Manager</option>
+              <option value="Staff">Staff</option>
+            </select>
+          </div>
+        </header>
+
+        {/* Main Dual-Layer Body */}
+        <div className="flex flex-1 min-h-0">
+          {mode === 'runtime' ? (
+            <AppRuntime
+              workspace={activeWorkspace}
+              role={activeRole}
+              onUpdateWorkspace={updateActiveWorkspace}
+              onSwitchToStudio={() => {
+                setMode('studio');
+                setStudioTab('data_modeler');
+              }}
+            />
+          ) : (
+            <PlatformStudio
+              workspace={activeWorkspace}
+              role={activeRole}
+              activeTab={studioTab}
+              onChangeTab={setStudioTab}
+              onUpdateWorkspace={updateActiveWorkspace}
+            />
+          )}
+        </div>
+      </div>
+    </CoreGridErrorBoundary>
+  );
+}
