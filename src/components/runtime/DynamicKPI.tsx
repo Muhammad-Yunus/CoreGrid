@@ -1,17 +1,20 @@
 import React from 'react';
 import { Lock } from 'lucide-react';
 import { filterRecordsByACL, getEffectiveACL } from '../../engine/coreEngine';
-import { CoreGridWorkspace, PageBlock, RoleId } from '../../types/coregrid';
+import { ActorContext, CoreGridWorkspace, PageBlock, RoleId } from '../../types/coregrid';
 
 interface DynamicKPIProps {
   block: PageBlock;
   workspace: CoreGridWorkspace;
   role: RoleId;
+  actor?: ActorContext;
 }
 
-export const DynamicKPI: React.FC<DynamicKPIProps> = ({ block, workspace, role }) => {
+export const DynamicKPI: React.FC<DynamicKPIProps> = ({ block, workspace, role, actor }) => {
   const collection = workspace.collections.find((c) => c.id === block.collectionId);
-  const acl = getEffectiveACL(workspace, role, block.collectionId);
+  const aclActor = actor ?? role;
+  const actorLabel = actor?.employeeName ? `${actor.employeeName} (${role})` : role;
+  const acl = getEffectiveACL(workspace, aclActor, block.collectionId);
 
   if (!collection) {
     return (
@@ -27,14 +30,14 @@ export const DynamicKPI: React.FC<DynamicKPIProps> = ({ block, workspace, role }
       <div className="bg-white border border-slate-200 rounded-lg p-5 flex items-center justify-between">
         <div>
           <p className="text-xs font-medium text-slate-500">{block.title}</p>
-          <p className="text-sm text-slate-400 mt-1">Restricted for {role}</p>
+          <p className="text-sm text-slate-400 mt-1">Restricted for {actorLabel}</p>
         </div>
         <Lock className="w-4 h-4 text-slate-400" />
       </div>
     );
   }
 
-  let records = filterRecordsByACL(workspace, role, collection.id);
+  let records = filterRecordsByACL(workspace, aclActor, collection.id);
   const cfg = block.kpiConfig ?? { aggregation: 'count', format: 'number' };
 
   if (cfg.filterField && cfg.filterValue !== undefined && cfg.filterValue !== '') {

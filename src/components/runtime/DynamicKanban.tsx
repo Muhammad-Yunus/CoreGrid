@@ -6,12 +6,13 @@ import {
   resolveRelationLabel,
   updateCollectionRecordSafe,
 } from '../../engine/coreEngine';
-import { CoreGridWorkspace, PageBlock, RoleId } from '../../types/coregrid';
+import { ActorContext, CoreGridWorkspace, PageBlock, RoleId } from '../../types/coregrid';
 
 interface DynamicKanbanProps {
   block: PageBlock;
   workspace: CoreGridWorkspace;
   role: RoleId;
+  actor?: ActorContext;
   onUpdateWorkspace: (next: CoreGridWorkspace) => void;
 }
 
@@ -19,11 +20,14 @@ export const DynamicKanban: React.FC<DynamicKanbanProps> = ({
   block,
   workspace,
   role,
+  actor,
   onUpdateWorkspace,
 }) => {
   const [moveError, setMoveError] = useState<string | null>(null);
   const collection = workspace.collections.find((c) => c.id === block.collectionId);
-  const acl = getEffectiveACL(workspace, role, block.collectionId);
+  const aclActor = actor ?? role;
+  const actorLabel = actor?.employeeName ? `${actor.employeeName} (${role})` : role;
+  const acl = getEffectiveACL(workspace, aclActor, block.collectionId);
 
   if (!collection) {
     return (
@@ -37,7 +41,7 @@ export const DynamicKanban: React.FC<DynamicKanbanProps> = ({
     return (
       <div className="bg-white border border-slate-200 rounded-lg p-5 flex items-center justify-between">
         <span className="text-sm text-slate-500">
-          {block.title} — Restricted for {role}
+          {block.title} — Restricted for {actorLabel}
         </span>
         <Lock className="w-4 h-4 text-slate-400" />
       </div>
@@ -58,7 +62,7 @@ export const DynamicKanban: React.FC<DynamicKanbanProps> = ({
   }
 
   const columns = groupField.options;
-  const records = filterRecordsByACL(workspace, role, collection.id);
+  const records = filterRecordsByACL(workspace, aclActor, collection.id);
   const canMove = acl.canUpdate && !acl.readOnlyFields.includes(groupField.name);
 
   const previewFields = collection.fields

@@ -10,6 +10,7 @@ import {
   validateRecordPayload,
 } from '../../engine/coreEngine';
 import {
+  ActorContext,
   CollectionField,
   CoreGridRecord,
   CoreGridWorkspace,
@@ -22,6 +23,7 @@ interface DynamicFormProps {
   collectionId: string;
   workspace: CoreGridWorkspace;
   role: RoleId;
+  actor?: ActorContext;
   initialRecord?: CoreGridRecord | null;
   onUpdateWorkspace: (next: CoreGridWorkspace) => void;
   onSuccess?: () => void;
@@ -78,6 +80,7 @@ export const DynamicForm: React.FC<DynamicFormProps> = ({
   collectionId,
   workspace,
   role,
+  actor,
   initialRecord,
   onUpdateWorkspace,
   onSuccess,
@@ -85,7 +88,9 @@ export const DynamicForm: React.FC<DynamicFormProps> = ({
   titleOverride,
 }) => {
   const collection = workspace.collections.find((c) => c.id === collectionId);
-  const acl = getEffectiveACL(workspace, role, collectionId);
+  const aclActor = actor ?? role;
+  const actorLabel = actor?.employeeName ? `${actor.employeeName} (${role})` : role;
+  const acl = getEffectiveACL(workspace, aclActor, collectionId);
   const isEditing = Boolean(initialRecord);
   const exprContext: ExpressionContext = {
     role,
@@ -129,7 +134,7 @@ export const DynamicForm: React.FC<DynamicFormProps> = ({
       <div className="bg-white border border-slate-200 rounded-lg p-5 flex items-center gap-3 text-slate-500">
         <Lock className="w-4 h-4 shrink-0" />
         <span className="text-sm">
-          Role <strong className="text-slate-700">{role}</strong> does not have{' '}
+          <strong className="text-slate-700">{actorLabel}</strong> does not have{' '}
           {isEditing ? 'update' : 'create'} permission on{' '}
           <span className="font-mono text-xs">{collection.id}</span>.
         </span>

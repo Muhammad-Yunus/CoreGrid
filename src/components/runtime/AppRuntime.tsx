@@ -21,8 +21,14 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { controlFlowTransaction, resolveApprovalTask } from '../../engine/coreEngine';
 import {
+  controlFlowTransaction,
+  evaluateActorCanApproveTask,
+  getGroupPathLabel,
+  resolveApprovalTask,
+} from '../../engine/coreEngine';
+import {
+  ActorContext,
   BlockType,
   CoreGridWorkspace,
   PageBlock,
@@ -38,6 +44,7 @@ import { DynamicTable } from './DynamicTable';
 interface AppRuntimeProps {
   workspace: CoreGridWorkspace;
   role: RoleId;
+  actor?: ActorContext;
   onUpdateWorkspace: (next: CoreGridWorkspace) => void;
   onSwitchToStudio?: () => void;
 }
@@ -73,9 +80,17 @@ function colSpanClass(colSpan?: 1 | 2 | 3 | 4): string {
 export const AppRuntime: React.FC<AppRuntimeProps> = ({
   workspace,
   role,
+  actor,
   onUpdateWorkspace,
   onSwitchToStudio,
 }) => {
+  const effectiveActor: ActorContext = actor ?? { roleId: role };
+  const actorDisplay = effectiveActor.employeeName
+    ? `${effectiveActor.employeeName} (${role})`
+    : role;
+  const actorGroupLabel = effectiveActor.groupId
+    ? getGroupPathLabel(workspace, effectiveActor.groupId)
+    : '';
   const [activePageId, setActivePageId] = useState<string>(workspace.pages[0]?.id ?? '');
   const [uiDesignMode, setUiDesignMode] = useState<boolean>(false);
   const [editingBlock, setEditingBlock] = useState<PageBlock | null>(null);
@@ -269,6 +284,19 @@ export const AppRuntime: React.FC<AppRuntimeProps> = ({
             <span>Active Role</span>
             <span className="font-medium text-slate-700">{role}</span>
           </div>
+          {effectiveActor.employeeName && (
+            <div className="flex items-center justify-between mt-1 gap-2">
+              <span className="shrink-0">Actor</span>
+              <span className="font-medium text-slate-700 truncate" title={effectiveActor.employeeName}>
+                {effectiveActor.employeeName}
+              </span>
+            </div>
+          )}
+          {actorGroupLabel && (
+            <div className="mt-1 text-[11px] text-slate-400 truncate" title={actorGroupLabel}>
+              {actorGroupLabel}
+            </div>
+          )}
         </div>
       </aside>
 
@@ -295,11 +323,14 @@ export const AppRuntime: React.FC<AppRuntimeProps> = ({
                     <Clock className="w-3.5 h-3.5" />
                     Workflow Queue (
                     {
-                      (workspace.pendingApprovals ?? []).filter(
-                        (t) =>
-                          t.status === 'PENDING' &&
-                          (role === 'Admin' || t.assigneeRole === 'Any' || t.assigneeRole === role)
-                      ).length +
+                      (workspace.pendingApprovals ?? []).filter((t) => {
+                        if (t.status !== 'PENDING') return false;
+                        const rec = (workspace.records[t.collectionId] ?? []).find(
+                          (r) => r.id === t.recordId
+                        );
+                        return evaluateActorCanApproveTask(workspace, effectiveActor, t, rec)
+                          .allowed;
+                      }).length +
                       (workspace.waitingTasks ?? []).filter((w) => w.status === 'WAITING').length
                     }
                     )
@@ -417,7 +448,7 @@ export const AppRuntime: React.FC<AppRuntimeProps> = ({
                                         targetMode: 'node_transaction_id',
                                         targetId: wt.flow_node_transaction_id,
                                         actorRole: role,
-                                        reason: `Wait skipped in App Runtime by ${role}`,
+                                        reason: `Wait skipped in App Runtime by ${actorDisplay}`,
                                       })
                                     )
                                   }
@@ -435,7 +466,7 @@ export const AppRuntime: React.FC<AppRuntimeProps> = ({
                                         targetMode: 'node_transaction_id',
                                         targetId: wt.flow_node_transaction_id,
                                         actorRole: role,
-                                        reason: `Wait closed early in App Runtime by ${role}`,
+                                        reason: `Wait closed early in App Runtime by ${actorDisplay}`,
                                       })
                                     )
                                   }
@@ -453,7 +484,7 @@ export const AppRuntime: React.FC<AppRuntimeProps> = ({
                                         targetMode: 'process_id',
                                         targetId: wt.flow_process_id,
                                         actorRole: role,
-                                        reason: `Process terminated in App Runtime by ${role}`,
+                                        reason: `Process terminated in App Runtime by ${actorDisplay}`,
                                       })
                                     )
                                   }
@@ -480,27 +511,51 @@ export const AppRuntime: React.FC<AppRuntimeProps> = ({
                         {(workspace.pendingApprovals ?? [])
                           .filter((t) => t.status === 'PENDING')
                           .map((task) => {
-                            const canAct =
-                              role === 'Admin' ||
-                              task.assigneeRole === 'Any' ||
-                              task.assigneeRole === role;
+                            const taskRecord = (workspace.records[task.collectionId] ?? []).find(
+                              (r) => r.id === task.recordId
+                            );
+                            const approvalAccess = evaluateActorCanApproveTask(
+                              workspace,
+                              effectiveActor,
+                              task,
+                              taskRecord
+                            );
+                            const canAct = approvalAccess.allowed;
                             return (
                               <div
                                 key={task.id}
                                 className="border border-slate-200 rounded-lg p-3.5 bg-amber-50/40 flex flex-col justify-between gap-3"
                               >
                                 <div className="space-y-1">
-                                  <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center justify-between gap-2 flex-wrap">
                                     <span className="text-xs font-mono font-semibold text-slate-900">
                                       {task.recordSummary} ({task.collectionId})
                                     </span>
-                                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
-                                      Assignee: {task.assigneeRole}
-                                    </span>
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                                        Role: {task.assigneeRole}
+                                      </span>
+                                      {task.assigneeGroupName && (
+                                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                                          {task.assigneeGroupName}
+                                          {task.cascadeChildGroups !== false ? ' (+sub)' : ''}
+                                        </span>
+                                      )}
+                                      {task.assigneePositionTitle && (
+                                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                          {task.assigneePositionTitle}
+                                        </span>
+                                      )}
+                                    </div>
                                   </div>
                                   <div className="text-[11px] font-mono text-slate-500">
                                     Flow: {task.flowName} · Gate: {task.nodeLabel}
                                   </div>
+                                  {task.aclAligned === false && task.aclAlignmentNote && (
+                                    <div className="text-[10px] px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
+                                      {task.aclAlignmentNote}
+                                    </div>
+                                  )}
                                   {(task.flow_process_id || task.flow_node_transaction_id) && (
                                     <div className="text-[10px] font-mono text-slate-500 flex flex-wrap gap-2">
                                       {task.flow_process_id && (
@@ -532,7 +587,7 @@ export const AppRuntime: React.FC<AppRuntimeProps> = ({
                                                 targetMode: 'node_transaction_id',
                                                 targetId: task.flow_node_transaction_id!,
                                                 actorRole: role,
-                                                reason: `Approval skipped in App Runtime by ${role}`,
+                                                reason: `Approval skipped in App Runtime by ${actorDisplay}`,
                                               })
                                             )
                                           }
@@ -550,8 +605,8 @@ export const AppRuntime: React.FC<AppRuntimeProps> = ({
                                               workspace,
                                               task.id,
                                               'REJECTED',
-                                              role,
-                                              `Rejected by ${role} in App Runtime`
+                                              actorDisplay,
+                                              `Rejected by ${actorDisplay} in App Runtime`
                                             )
                                           )
                                         }
@@ -568,8 +623,8 @@ export const AppRuntime: React.FC<AppRuntimeProps> = ({
                                               workspace,
                                               task.id,
                                               'APPROVED',
-                                              role,
-                                              `Approved by ${role} in App Runtime`
+                                              actorDisplay,
+                                              `Approved by ${actorDisplay} in App Runtime`
                                             )
                                           )
                                         }
@@ -580,8 +635,8 @@ export const AppRuntime: React.FC<AppRuntimeProps> = ({
                                       </button>
                                     </div>
                                   ) : (
-                                    <span className="text-[11px] text-slate-400 italic">
-                                      Switch role to {task.assigneeRole} to act
+                                    <span className="text-[11px] text-amber-800 italic text-right">
+                                      {approvalAccess.reason ?? `Switch role to ${task.assigneeRole} to act`}
                                     </span>
                                   )}
                                 </div>
@@ -685,13 +740,19 @@ export const AppRuntime: React.FC<AppRuntimeProps> = ({
                     )}
 
                     {block.type === 'kpi' && (
-                      <DynamicKPI block={block} workspace={workspace} role={role} />
+                      <DynamicKPI
+                        block={block}
+                        workspace={workspace}
+                        role={role}
+                        actor={effectiveActor}
+                      />
                     )}
                     {block.type === 'table' && (
                       <DynamicTable
                         block={block}
                         workspace={workspace}
                         role={role}
+                        actor={effectiveActor}
                         onUpdateWorkspace={onUpdateWorkspace}
                       />
                     )}
@@ -701,6 +762,7 @@ export const AppRuntime: React.FC<AppRuntimeProps> = ({
                         collectionId={block.collectionId}
                         workspace={workspace}
                         role={role}
+                        actor={effectiveActor}
                         onUpdateWorkspace={onUpdateWorkspace}
                       />
                     )}
@@ -709,6 +771,7 @@ export const AppRuntime: React.FC<AppRuntimeProps> = ({
                         block={block}
                         workspace={workspace}
                         role={role}
+                        actor={effectiveActor}
                         onUpdateWorkspace={onUpdateWorkspace}
                       />
                     )}

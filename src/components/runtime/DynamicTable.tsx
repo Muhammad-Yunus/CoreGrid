@@ -16,6 +16,7 @@ import {
   resolveRelationLabel,
 } from '../../engine/coreEngine';
 import {
+  ActorContext,
   CoreGridRecord,
   CoreGridWorkspace,
   PageBlock,
@@ -27,6 +28,7 @@ interface DynamicTableProps {
   block: PageBlock;
   workspace: CoreGridWorkspace;
   role: RoleId;
+  actor?: ActorContext;
   onUpdateWorkspace: (next: CoreGridWorkspace) => void;
 }
 
@@ -48,10 +50,13 @@ export const DynamicTable: React.FC<DynamicTableProps> = ({
   block,
   workspace,
   role,
+  actor,
   onUpdateWorkspace,
 }) => {
   const collection = workspace.collections.find((c) => c.id === block.collectionId);
-  const acl = getEffectiveACL(workspace, role, block.collectionId);
+  const aclActor = actor ?? role;
+  const actorLabel = actor?.employeeName ? `${actor.employeeName} (${role})` : role;
+  const acl = getEffectiveACL(workspace, aclActor, block.collectionId);
 
   const [search, setSearch] = useState('');
   const [sortField, setSortField] = useState<string | null>(null);
@@ -70,7 +75,7 @@ export const DynamicTable: React.FC<DynamicTableProps> = ({
 
   const rows = useMemo(() => {
     if (!collection || !acl.canRead) return [];
-    let filtered = filterRecordsByACL(workspace, role, collection.id);
+    let filtered = filterRecordsByACL(workspace, aclActor, collection.id);
     if (search.trim()) {
       const q = search.trim().toLowerCase();
       filtered = filtered.filter((rec) =>
@@ -103,7 +108,7 @@ export const DynamicTable: React.FC<DynamicTableProps> = ({
       });
     }
     return filtered;
-  }, [collection, acl.canRead, workspace, role, search, visibleFields, sortField, sortAsc]);
+  }, [collection, acl.canRead, workspace, aclActor, search, visibleFields, sortField, sortAsc]);
 
   if (!collection) {
     return (
@@ -120,7 +125,7 @@ export const DynamicTable: React.FC<DynamicTableProps> = ({
         <div>
           <h3 className="text-base font-semibold text-slate-900">{block.title}</h3>
           <p className="text-xs text-slate-500 mt-1">
-            Access denied: Role <strong>{role}</strong> cannot read{' '}
+            Access denied: <strong>{actorLabel}</strong> cannot read{' '}
             <span className="font-mono">{collection.id}</span>.
           </p>
         </div>
@@ -499,6 +504,7 @@ export const DynamicTable: React.FC<DynamicTableProps> = ({
                 collectionId={collection.id}
                 workspace={workspace}
                 role={role}
+                actor={actor}
                 initialRecord={modalMode === 'edit' ? editingRecord : null}
                 onUpdateWorkspace={onUpdateWorkspace}
                 onSuccess={() => setModalMode(null)}

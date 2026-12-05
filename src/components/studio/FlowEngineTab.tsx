@@ -3150,6 +3150,17 @@ const InlineNodeConfigEditor: React.FC<InlineNodeConfigEditorProps> = ({
   const renderIntegrationSelector = (kind: IntegrationKind, title: string) => {
     const profiles = (workspace.integrationConfigs ?? []).filter((p) => p.kind === kind);
     const selectedProfile = profiles.find((p) => p.id === String(config.integrationConfigId ?? ''));
+    const getProfileSummary = (p: (typeof profiles)[number]) =>
+      String(
+        p.settings?.baseUrl ||
+          p.settings?.brokerUrl ||
+          p.settings?.smtpHost ||
+          p.settings?.defaultChatId ||
+          p.settings?.defaultChannel ||
+          p.settings?.provider ||
+          p.id
+      );
+
     return (
       <div className="p-2.5 rounded-md border border-emerald-200 bg-emerald-50/50 space-y-1.5">
         <div className="flex items-center justify-between gap-2">
@@ -3171,14 +3182,17 @@ const InlineNodeConfigEditor: React.FC<InlineNodeConfigEditorProps> = ({
             const picked = profiles.find((p) => p.id === e.target.value);
             const patch: Record<string, unknown> = { integrationConfigId: e.target.value };
             if (picked) {
-              if (kind === 'webhook' && picked.endpoint && !String(config.url ?? '').trim()) {
-                patch.url = picked.endpoint;
+              const baseUrl = String(picked.settings?.baseUrl ?? '');
+              const brokerUrl = String(picked.settings?.brokerUrl ?? '');
+              const defaultChatId = String(picked.settings?.defaultChatId ?? '');
+              if (kind === 'webhook' && baseUrl && !String(config.url ?? '').trim()) {
+                patch.url = baseUrl;
               }
-              if (kind === 'mqtt_out' && picked.endpoint && !String(config.brokerUrl ?? '').trim()) {
-                patch.brokerUrl = picked.endpoint;
+              if (kind === 'mqtt_out' && brokerUrl && !String(config.brokerUrl ?? '').trim()) {
+                patch.brokerUrl = brokerUrl;
               }
-              if (kind === 'telegram' && picked.settings?.defaultChatId && !String(config.chatId ?? '').trim()) {
-                patch.chatId = picked.settings.defaultChatId;
+              if (kind === 'telegram' && defaultChatId && !String(config.chatId ?? '').trim()) {
+                patch.chatId = defaultChatId;
               }
             }
             setCfg(patch);
@@ -3188,7 +3202,7 @@ const InlineNodeConfigEditor: React.FC<InlineNodeConfigEditorProps> = ({
           <option value="">-- Inline / Manual Node Settings --</option>
           {profiles.map((p) => (
             <option key={p.id} value={p.id}>
-              {p.name} ({p.environment}){!p.enabled ? ' [DISABLED]' : ''}
+              {p.name} ({getProfileSummary(p)}){!p.enabled ? ' [DISABLED]' : ''}
             </option>
           ))}
         </select>
@@ -3201,8 +3215,8 @@ const InlineNodeConfigEditor: React.FC<InlineNodeConfigEditorProps> = ({
             }`}
           >
             <span className="truncate">
-              {selectedProfile.endpoint || selectedProfile.id} ·{' '}
-              {Object.keys(selectedProfile.secrets ?? {}).length} AES-GCM secret(s)
+              {getProfileSummary(selectedProfile)} ·{' '}
+              {Object.keys(selectedProfile.encryptedSecrets ?? {}).length} AES-GCM secret(s)
             </span>
             <span className="shrink-0 font-semibold">
               {selectedProfile.enabled ? 'ENCRYPTED' : 'DISABLED'}
@@ -3370,7 +3384,7 @@ const InlineNodeConfigEditor: React.FC<InlineNodeConfigEditorProps> = ({
             value={String(config.expression ?? '')}
             onChange={(next) => setCfg({ expression: next })}
             language="template"
-            lintContext={{ collection: boundCollection }}
+            lintContext={{ knownFields: (boundCollection?.fields ?? []).map((f) => f.name) }}
             label={
               <span>
                 Expression (supports <code className="font-mono">{'{{msg.payload.field}}'}</code>)
@@ -3543,7 +3557,7 @@ const InlineNodeConfigEditor: React.FC<InlineNodeConfigEditorProps> = ({
                     <option value="">Any Position</option>
                     {positions.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.title} (L{p.level})
+                        {p.title} (L{p.levelRank})
                       </option>
                     ))}
                   </select>
@@ -3614,7 +3628,7 @@ const InlineNodeConfigEditor: React.FC<InlineNodeConfigEditorProps> = ({
               value={String(config.instructions ?? '')}
               onChange={(next) => setCfg({ instructions: next })}
               language="template"
-              lintContext={{ collection: boundCollection }}
+              lintContext={{ knownFields: (boundCollection?.fields ?? []).map((f) => f.name) }}
               label="Reviewer Instructions (supports {{msg.payload.*}})"
               heightClass="h-[72px]"
               showLineNumbers={false}
@@ -3656,7 +3670,7 @@ const InlineNodeConfigEditor: React.FC<InlineNodeConfigEditorProps> = ({
             value={String(config.messageTemplate ?? '')}
             onChange={(next) => setCfg({ messageTemplate: next })}
             language="template"
-            lintContext={{ collection: boundCollection }}
+            lintContext={{ knownFields: (boundCollection?.fields ?? []).map((f) => f.name) }}
             label="Message Template (Markdown / {{msg.*}})"
             heightClass="h-[92px]"
             showLineNumbers={false}
@@ -3710,7 +3724,7 @@ const InlineNodeConfigEditor: React.FC<InlineNodeConfigEditorProps> = ({
             value={String(config.bodyTemplate ?? '')}
             onChange={(next) => setCfg({ bodyTemplate: next })}
             language="template"
-            lintContext={{ collection: boundCollection }}
+            lintContext={{ knownFields: (boundCollection?.fields ?? []).map((f) => f.name) }}
             label="Email Body Template"
             heightClass="h-[92px]"
             showLineNumbers={false}
@@ -3900,7 +3914,7 @@ const InlineNodeConfigEditor: React.FC<InlineNodeConfigEditorProps> = ({
             value={String(config.message ?? '')}
             onChange={(next) => setCfg({ message: next })}
             language="template"
-            lintContext={{ collection: boundCollection }}
+            lintContext={{ knownFields: (boundCollection?.fields ?? []).map((f) => f.name) }}
             label="Message Template"
             heightClass="h-[78px]"
             showLineNumbers={false}
@@ -4305,7 +4319,10 @@ const ConditionNodeConfigSection: React.FC<ConditionNodeConfigSectionProps> = ({
             value={currentExpr}
             onChange={(next) => setCfg({ mode: 'expression', expression: next })}
             language="expression"
-            lintContext={{ collection: boundCollection, requireBooleanResult: true }}
+            lintContext={{
+              knownFields: (boundCollection?.fields ?? []).map((f) => f.name),
+              requireBooleanResult: true,
+            }}
             label={
               <span>
                 Boolean Expression (<code className="font-mono">true</code> /{' '}
@@ -4509,17 +4526,30 @@ const ConditionNodeConfigSection: React.FC<ConditionNodeConfigSectionProps> = ({
                           <option value="in">in (csv)</option>
                           <option value="expr">expr (bool)</option>
                         </select>
-                        <input
-                          type="text"
-                          value={c.value}
-                          onChange={(e) => updateCase(c.id, { value: e.target.value })}
-                          placeholder={
-                            c.operator === 'expr'
-                              ? 'msg.payload.amount > 5000'
-                              : 'Match value...'
-                          }
-                          className="col-span-3 px-2 py-1 text-[11px] font-mono border border-slate-300 rounded bg-white"
-                        />
+                        {c.operator === 'expr' ? (
+                          <div className="col-span-3">
+                            <LightCodeEditor
+                              value={c.value}
+                              onChange={(next) => updateCase(c.id, { value: next })}
+                              language="expression"
+                              compact
+                              showLintPanel={false}
+                              lintContext={{
+                                knownFields: (boundCollection?.fields ?? []).map((f) => f.name),
+                                requireBooleanResult: true,
+                              }}
+                              placeholder="msg.payload.amount > 5000"
+                            />
+                          </div>
+                        ) : (
+                          <input
+                            type="text"
+                            value={c.value}
+                            onChange={(e) => updateCase(c.id, { value: e.target.value })}
+                            placeholder="Match value..."
+                            className="col-span-3 px-2 py-1 text-[11px] font-mono border border-slate-300 rounded bg-white"
+                          />
+                        )}
                       </div>
                       {caseExprCheck && !caseExprCheck.valid && (
                         <div className="text-[10px] text-rose-700 bg-rose-50 border border-rose-200 rounded px-1.5 py-1">
@@ -4950,7 +4980,7 @@ const WaitNodeConfigSection: React.FC<{
         value={waitUntilExpr}
         onChange={(next) => setCfg({ waitUntilExpr: next })}
         language="datetime"
-        lintContext={{ collection: boundCollection }}
+        lintContext={{ knownFields: (boundCollection?.fields ?? []).map((f) => f.name) }}
         label="Wait Until DateTime Expression"
         placeholder={`now() + 5m  or  msg.payload.${sampleDateField} + 3 hari`}
         heightClass="h-[74px]"

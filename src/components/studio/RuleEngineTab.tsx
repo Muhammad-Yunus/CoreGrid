@@ -36,6 +36,7 @@ import {
   RuleAggregateSource,
   RuleOperator,
 } from '../../types/coregrid';
+import { LightCodeEditor } from '../common/LightCodeEditor';
 
 interface RuleEngineTabProps {
   workspace: CoreGridWorkspace;
@@ -257,7 +258,7 @@ export const RuleEngineTab: React.FC<RuleEngineTabProps> = ({
     groups.push({
       label: 'Runtime Context ($context)',
       options: [
-        { value: 'context.role', label: 'context.role (Admin/Manager/Staff)' },
+        { value: 'context.role', label: 'context.role (Active Role)' },
         { value: 'context.hookEvent', label: 'context.hookEvent' },
         { value: 'context.today', label: 'context.today (YYYY-MM-DD)' },
       ],
@@ -1405,42 +1406,62 @@ export const RuleEngineTab: React.FC<RuleEngineTabProps> = ({
                                           ))}
                                         </select>
                                       ) : (
-                                        <>
-                                          <input
-                                            type="text"
-                                            list={
-                                              condSchema?.type === 'enum' && cond.operator === '=='
-                                                ? datalistId
-                                                : undefined
-                                            }
-                                            value={cond.value}
-                                            onChange={(e) =>
-                                              updateRuleRow(rule.id, (r) => ({
-                                                ...r,
-                                                conditions: r.conditions.map((c) =>
-                                                  c.id === cond.id
-                                                    ? { ...c, value: e.target.value }
-                                                    : c
+                                        <div className="flex-1 min-w-[130px] flex items-center gap-1">
+                                          <div className="flex-1 min-w-0">
+                                            <LightCodeEditor
+                                              value={cond.value}
+                                              onChange={(next) =>
+                                                updateRuleRow(rule.id, (r) => ({
+                                                  ...r,
+                                                  conditions: r.conditions.map((c) =>
+                                                    c.id === cond.id ? { ...c, value: next } : c
+                                                  ),
+                                                }))
+                                              }
+                                              language="template"
+                                              compact
+                                              showLintPanel={false}
+                                              lintContext={{
+                                                knownFields: (boundCollection?.fields ?? []).map(
+                                                  (f) => f.name
                                                 ),
-                                              }))
-                                            }
-                                            placeholder={
-                                              cond.operator === 'between'
-                                                ? '1001, 5000'
-                                                : cond.operator === 'in' || cond.operator === 'not_in'
-                                                ? 'Engineering, Operations'
-                                                : 'Value or {{var}}'
-                                            }
-                                            className="flex-1 min-w-[90px] px-2 py-1 text-xs font-mono border border-slate-300 rounded bg-white"
-                                          />
+                                              }}
+                                              placeholder={
+                                                cond.operator === 'between'
+                                                  ? '1001, 5000'
+                                                  : cond.operator === 'in' || cond.operator === 'not_in'
+                                                  ? 'Engineering, Operations'
+                                                  : 'Value or {{var}}'
+                                              }
+                                            />
+                                          </div>
                                           {condSchema?.type === 'enum' && condSchema.options && (
-                                            <datalist id={datalistId}>
+                                            <select
+                                              aria-label="Pick enum option"
+                                              value=""
+                                              onChange={(e) => {
+                                                if (!e.target.value) return;
+                                                updateRuleRow(rule.id, (r) => ({
+                                                  ...r,
+                                                  conditions: r.conditions.map((c) =>
+                                                    c.id === cond.id
+                                                      ? { ...c, value: e.target.value }
+                                                      : c
+                                                  ),
+                                                }));
+                                              }}
+                                              className="w-6 px-0.5 py-1 text-[10px] border border-slate-300 rounded bg-white text-slate-600"
+                                              title="Pick enum value"
+                                            >
+                                              <option value="">▾</option>
                                               {condSchema.options.map((opt) => (
-                                                <option key={opt} value={opt} />
+                                                <option key={opt} value={opt}>
+                                                  {opt}
+                                                </option>
                                               ))}
-                                            </datalist>
+                                            </select>
                                           )}
-                                        </>
+                                        </div>
                                       )}
                                     </>
                                   )}
@@ -1595,24 +1616,52 @@ export const RuleEngineTab: React.FC<RuleEngineTabProps> = ({
                                             ) && <option value={act.field}>{act.field}</option>}
                                         </select>
                                         <span className="text-xs text-slate-400">=</span>
-                                        <input
-                                          type="text"
-                                          list={
-                                            outSchema?.type === 'enum' ? outDatalistId : undefined
-                                          }
-                                          value={act.value ?? ''}
-                                          onChange={(e) =>
-                                            updateRuleActions(rule.id, (prev) =>
-                                              prev.map((x) =>
-                                                x.id === act.id
-                                                  ? { ...x, value: e.target.value }
-                                                  : x
+                                        <div className="flex-1 min-w-[120px]">
+                                          <LightCodeEditor
+                                            value={act.value ?? ''}
+                                            onChange={(next) =>
+                                              updateRuleActions(rule.id, (prev) =>
+                                                prev.map((x) =>
+                                                  x.id === act.id ? { ...x, value: next } : x
+                                                )
                                               )
-                                            )
-                                          }
-                                          placeholder="Value or {{expr}}"
-                                          className="flex-1 min-w-0 px-2 py-1 text-xs font-mono border border-slate-300 rounded bg-white"
-                                        />
+                                            }
+                                            language="template"
+                                            compact
+                                            showLintPanel={false}
+                                            lintContext={{
+                                              knownFields: (boundCollection?.fields ?? []).map(
+                                                (f) => f.name
+                                              ),
+                                            }}
+                                            placeholder="Value or {{expr}}"
+                                          />
+                                        </div>
+                                        {outSchema?.type === 'enum' && outSchema.options && (
+                                          <select
+                                            aria-label="Pick enum value"
+                                            value=""
+                                            onChange={(e) => {
+                                              if (!e.target.value) return;
+                                              updateRuleActions(rule.id, (prev) =>
+                                                prev.map((x) =>
+                                                  x.id === act.id
+                                                    ? { ...x, value: e.target.value }
+                                                    : x
+                                                )
+                                              );
+                                            }}
+                                            className="w-6 px-0.5 py-1 text-[10px] border border-slate-300 rounded bg-white text-slate-600"
+                                            title="Pick enum value"
+                                          >
+                                            <option value="">▾</option>
+                                            {outSchema.options.map((opt) => (
+                                              <option key={opt} value={opt}>
+                                                {opt}
+                                              </option>
+                                            ))}
+                                          </select>
+                                        )}
                                         <TokenHelperButton
                                           variableGroups={variableGroups}
                                           onInsert={(tok) =>
@@ -1628,13 +1677,6 @@ export const RuleEngineTab: React.FC<RuleEngineTabProps> = ({
                                             )
                                           }
                                         />
-                                        {outSchema?.type === 'enum' && outSchema.options && (
-                                          <datalist id={outDatalistId}>
-                                            {outSchema.options.map((opt) => (
-                                              <option key={opt} value={opt} />
-                                            ))}
-                                          </datalist>
-                                        )}
                                       </>
                                     )}
 
@@ -1803,26 +1845,29 @@ export const RuleEngineTab: React.FC<RuleEngineTabProps> = ({
                                   {act.type === 'control_flow' && (
                                     <div className="flex flex-wrap items-center gap-1.5 pl-1 pt-0.5">
                                       {(act.controlTargetMode ?? 'bound_record') !== 'bound_record' && (
-                                        <div className="flex items-center gap-1 flex-1 min-w-[160px]">
-                                          <input
-                                            type="text"
-                                            value={act.controlTargetExpr ?? ''}
-                                            onChange={(e) =>
-                                              updateRuleActions(rule.id, (prev) =>
-                                                prev.map((x) =>
-                                                  x.id === act.id
-                                                    ? { ...x, controlTargetExpr: e.target.value }
-                                                    : x
+                                        <div className="flex items-center gap-1 flex-1 min-w-[180px]">
+                                          <div className="flex-1 min-w-0">
+                                            <LightCodeEditor
+                                              value={act.controlTargetExpr ?? ''}
+                                              onChange={(next) =>
+                                                updateRuleActions(rule.id, (prev) =>
+                                                  prev.map((x) =>
+                                                    x.id === act.id
+                                                      ? { ...x, controlTargetExpr: next }
+                                                      : x
+                                                  )
                                                 )
-                                              )
-                                            }
-                                            placeholder={
-                                              act.controlTargetMode === 'process_id'
-                                                ? '{{record.flow_process_id}} or proc_...'
-                                                : '{{record.flow_node_transaction_id}} or ntx_...'
-                                            }
-                                            className="flex-1 min-w-0 px-1.5 py-0.5 text-[11px] font-mono border border-slate-300 rounded bg-white"
-                                          />
+                                              }
+                                              language="template"
+                                              compact
+                                              showLintPanel={false}
+                                              placeholder={
+                                                act.controlTargetMode === 'process_id'
+                                                  ? '{{record.flow_process_id}} or proc_...'
+                                                  : '{{record.flow_node_transaction_id}} or ntx_...'
+                                              }
+                                            />
+                                          </div>
                                           <TokenHelperButton
                                             variableGroups={variableGroups}
                                             onInsert={(tok) =>
@@ -1899,21 +1944,24 @@ export const RuleEngineTab: React.FC<RuleEngineTabProps> = ({
                                             className="w-20 px-1.5 py-0.5 text-[11px] font-mono border border-slate-300 rounded bg-white"
                                           />
                                           <span className="text-[10px] text-slate-400">==</span>
-                                          <input
-                                            type="text"
-                                            value={act.matchValueExpr ?? ''}
-                                            onChange={(e) =>
-                                              updateRuleActions(rule.id, (prev) =>
-                                                prev.map((x) =>
-                                                  x.id === act.id
-                                                    ? { ...x, matchValueExpr: e.target.value }
-                                                    : x
+                                          <div className="w-32">
+                                            <LightCodeEditor
+                                              value={act.matchValueExpr ?? ''}
+                                              onChange={(next) =>
+                                                updateRuleActions(rule.id, (prev) =>
+                                                  prev.map((x) =>
+                                                    x.id === act.id
+                                                      ? { ...x, matchValueExpr: next }
+                                                      : x
+                                                  )
                                                 )
-                                              )
-                                            }
-                                            placeholder="{{record.vendor_id}}"
-                                            className="w-28 px-1.5 py-0.5 text-[11px] font-mono border border-slate-300 rounded bg-white"
-                                          />
+                                              }
+                                              language="template"
+                                              compact
+                                              showLintPanel={false}
+                                              placeholder="{{record.vendor_id}}"
+                                            />
+                                          </div>
                                         </>
                                       )}
                                       <span className="text-[10px] text-slate-500">Set</span>
@@ -1933,21 +1981,22 @@ export const RuleEngineTab: React.FC<RuleEngineTabProps> = ({
                                         className="w-24 px-1.5 py-0.5 text-[11px] font-mono border border-slate-300 rounded bg-white"
                                       />
                                       <span className="text-[10px] text-slate-400">=</span>
-                                      <input
-                                        type="text"
-                                        value={act.value ?? ''}
-                                        onChange={(e) =>
-                                          updateRuleActions(rule.id, (prev) =>
-                                            prev.map((x) =>
-                                              x.id === act.id
-                                                ? { ...x, value: e.target.value }
-                                                : x
+                                      <div className="flex-1 min-w-[110px]">
+                                        <LightCodeEditor
+                                          value={act.value ?? ''}
+                                          onChange={(next) =>
+                                            updateRuleActions(rule.id, (prev) =>
+                                              prev.map((x) =>
+                                                x.id === act.id ? { ...x, value: next } : x
+                                              )
                                             )
-                                          )
-                                        }
-                                        placeholder="Value or {{expr}}"
-                                        className="flex-1 min-w-[90px] px-1.5 py-0.5 text-[11px] font-mono border border-slate-300 rounded bg-white"
-                                      />
+                                          }
+                                          language="template"
+                                          compact
+                                          showLintPanel={false}
+                                          placeholder="Value or {{expr}}"
+                                        />
+                                      </div>
                                     </div>
                                   )}
                                 </div>
@@ -2171,29 +2220,29 @@ export const RuleEngineTab: React.FC<RuleEngineTabProps> = ({
                       </div>
                     )}
 
-                    {/* Idempotent Flow Dispatch Preview */}
+                    {/* Idempotent Flow Dispatch Preview (Light Theme) */}
                     {simulatedDispatchQueue.length > 0 && !evalResult?.rejectedMessage && (
-                      <div className="bg-slate-900 text-slate-100 rounded-md p-3 space-y-2">
-                        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-blue-300">
-                          <Zap className="w-3.5 h-3.5" />
+                      <div className="bg-blue-50/70 border border-blue-200 text-slate-800 rounded-md p-3 space-y-2">
+                        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-blue-800">
+                          <Zap className="w-3.5 h-3.5 text-blue-600" />
                           Atomic Flow Queue (Idempotent)
                         </div>
                         {simulatedDispatchQueue.map((item) => (
                           <div
                             key={item.flow.id}
-                            className="bg-slate-800/90 rounded p-2 text-[11px] space-y-1"
+                            className="bg-white border border-blue-200/80 rounded p-2 text-[11px] space-y-1"
                           >
                             <div className="flex items-center justify-between gap-2 font-mono">
-                              <span className="font-semibold text-white truncate">
+                              <span className="font-semibold text-slate-900 truncate">
                                 {item.flow.name}
                               </span>
-                              <span className="text-emerald-400 shrink-0">RUN 1x</span>
+                              <span className="text-emerald-700 font-semibold shrink-0">RUN 1x</span>
                             </div>
-                            <div className="text-slate-300 text-[10px]">
+                            <div className="text-slate-600 text-[10px]">
                               Trigger: {item.primaryTriggeredBy}
                             </div>
                             {item.suppressedTriggers.length > 0 && (
-                              <div className="text-amber-300 text-[10px] font-mono">
+                              <div className="text-amber-700 text-[10px] font-mono">
                                 Deduped overlap: {item.suppressedTriggers.join(' · ')}
                               </div>
                             )}

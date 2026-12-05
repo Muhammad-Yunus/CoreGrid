@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createBlankWorkspace, createProcurementWorkspace } from '../data/seedWorkspaces';
-import { validateAndNormalizeWorkspace } from '../engine/coreEngine';
-import { CoreGridWorkspace, RoleId } from '../types/coregrid';
+import { getWorkspaceRoles, validateAndNormalizeWorkspace } from '../engine/coreEngine';
+import { ActorContext, CoreGridWorkspace, RoleId } from '../types/coregrid';
 
 const STORAGE_KEY = 'coregrid_workspaces_v1';
 const ACTIVE_ID_KEY = 'coregrid_active_workspace_id_v1';
@@ -66,7 +66,8 @@ export function useCoreGridStore() {
   const [initial] = useState<StoredState>(() => loadInitialState());
   const [workspaces, setWorkspaces] = useState<CoreGridWorkspace[]>(initial.workspaces);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(initial.activeId);
-  const [activeRole, setActiveRole] = useState<RoleId>('Admin');
+  const [activeRole, setActiveRoleState] = useState<RoleId>('Admin');
+  const [activeMemberId, setActiveMemberId] = useState<string>('');
 
   useEffect(() => {
     try {
@@ -79,6 +80,55 @@ export function useCoreGridStore() {
 
   const activeWorkspace =
     workspaces.find((w) => w.id === activeWorkspaceId) ?? workspaces[0];
+
+  useEffect(() => {
+    const roles = getWorkspaceRoles(activeWorkspace);
+    if (roles.length > 0 && !roles.some((r) => r.id === activeRole)) {
+      setActiveRoleState(roles[0].id);
+    }
+    if (
+      activeMemberId &&
+      !(activeWorkspace.orgMembers ?? []).some((m) => m.id === activeMemberId)
+    ) {
+      setActiveMemberId('');
+    }
+  }, [activeWorkspace, activeRole, activeMemberId]);
+
+  const setActiveRole = (nextRole: RoleId) => {
+    setActiveRoleState(nextRole);
+    if (activeMemberId) {
+      const m = (activeWorkspace.orgMembers ?? []).find((x) => x.id === activeMemberId);
+      if (m && m.roleId !== nextRole) {
+        setActiveMemberId('');
+      }
+    }
+  };
+
+  const selectOrgMember = (memberId: string) => {
+    setActiveMemberId(memberId);
+    if (memberId) {
+      const m = (activeWorkspace.orgMembers ?? []).find((x) => x.id === memberId);
+      if (m?.roleId) {
+        setActiveRoleState(m.roleId);
+      }
+    }
+  };
+
+  const activeActor: ActorContext = useMemo(() => {
+    const member = activeMemberId
+      ? (activeWorkspace.orgMembers ?? []).find((m) => m.id === activeMemberId)
+      : undefined;
+    if (member) {
+      return {
+        roleId: activeRole,
+        memberId: member.id,
+        employeeName: member.employeeName,
+        groupId: member.groupId,
+        positionId: member.positionId,
+      };
+    }
+    return { roleId: activeRole };
+  }, [activeWorkspace.orgMembers, activeMemberId, activeRole]);
 
   const updateActiveWorkspace = (
     updater: CoreGridWorkspace | ((prev: CoreGridWorkspace) => CoreGridWorkspace)
@@ -99,6 +149,7 @@ export function useCoreGridStore() {
     }
     setWorkspaces((prev) => [...prev, blank]);
     setActiveWorkspaceId(blank.id);
+    setActiveMemberId('');
   };
 
   const resetDemo = () => {
@@ -108,7 +159,8 @@ export function useCoreGridStore() {
       return [fresh, ...others];
     });
     setActiveWorkspaceId(fresh.id);
-    setActiveRole('Admin');
+    setActiveRoleState('Admin');
+    setActiveMemberId('');
   };
 
   return {
@@ -118,6 +170,9 @@ export function useCoreGridStore() {
     setActiveWorkspaceId,
     activeRole,
     setActiveRole,
+    activeMemberId,
+    selectOrgMember,
+    activeActor,
     updateActiveWorkspace,
     createNewBlankWorkspace,
     resetDemo,

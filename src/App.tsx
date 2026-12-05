@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ChevronDown, Grid2x2, Plus, RotateCcw } from 'lucide-react';
 import { AppRuntime } from './components/runtime/AppRuntime';
 import { PlatformStudio, StudioTab } from './components/studio/PlatformStudio';
+import { getGroupPathLabel, getWorkspaceRoles } from './engine/coreEngine';
 import { useCoreGridStore } from './hooks/useCoreGridStore';
 import { RoleId } from './types/coregrid';
 
@@ -59,10 +60,17 @@ export default function App() {
     setActiveWorkspaceId,
     activeRole,
     setActiveRole,
+    activeMemberId,
+    selectOrgMember,
+    activeActor,
     updateActiveWorkspace,
     createNewBlankWorkspace,
     resetDemo,
   } = useCoreGridStore();
+
+  const workspaceRoles = getWorkspaceRoles(activeWorkspace);
+  const orgMembers = activeWorkspace.orgMembers ?? [];
+  const positions = activeWorkspace.positions ?? [];
 
   const [mode, setMode] = useState<PlatformMode>('runtime');
   const [studioTab, setStudioTab] = useState<StudioTab>('data_modeler');
@@ -190,8 +198,8 @@ export default function App() {
             </button>
           </div>
 
-          {/* Right: Role Simulator Dropdown */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          {/* Right: Dynamic Role & Org Actor Simulator Dropdowns */}
+          <div className="flex items-center gap-2 shrink-0">
             <label htmlFor="role-sim" className="text-xs text-slate-500 hidden md:inline">
               Role:
             </label>
@@ -199,12 +207,41 @@ export default function App() {
               id="role-sim"
               value={activeRole}
               onChange={(e) => setActiveRole(e.target.value as RoleId)}
-              className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-md text-slate-800 focus:outline-none focus:border-blue-500 whitespace-nowrap"
+              className="px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-md text-slate-800 focus:outline-none focus:border-blue-500 whitespace-nowrap"
             >
-              <option value="Admin">Admin</option>
-              <option value="Manager">Manager</option>
-              <option value="Staff">Staff</option>
+              {workspaceRoles.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
             </select>
+
+            {orgMembers.length > 0 && (
+              <>
+                <label htmlFor="actor-sim" className="text-xs text-slate-500 hidden xl:inline">
+                  Actor:
+                </label>
+                <select
+                  id="actor-sim"
+                  value={activeMemberId}
+                  onChange={(e) => selectOrgMember(e.target.value)}
+                  title="Simulate employee with Org Group + Position/Jabatan"
+                  className="px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-md text-slate-800 focus:outline-none focus:border-blue-500 max-w-[200px] truncate"
+                >
+                  <option value="">Role Default (No Group)</option>
+                  {orgMembers.map((m) => {
+                    const pos = positions.find((p) => p.id === m.positionId)?.title;
+                    const grp = getGroupPathLabel(activeWorkspace, m.groupId);
+                    return (
+                      <option key={m.id} value={m.id}>
+                        {m.employeeName} · {pos || m.roleId}
+                        {grp ? ` (${grp})` : ''}
+                      </option>
+                    );
+                  })}
+                </select>
+              </>
+            )}
           </div>
         </header>
 
@@ -214,6 +251,7 @@ export default function App() {
             <AppRuntime
               workspace={activeWorkspace}
               role={activeRole}
+              actor={activeActor}
               onUpdateWorkspace={updateActiveWorkspace}
               onSwitchToStudio={() => {
                 setMode('studio');
