@@ -39,8 +39,12 @@ import {
   getMsgPathValue,
   interpolateNodeRedTemplate,
   makeDebugEntry,
+  matchMqttTopic,
+  resolveHttpResponseOutput,
   runNodeRedFunctionScript,
   setMsgPathValue,
+  validateHttpRequestInput,
+  verifyHttpRequestAuth,
 } from './flowRuntime';
 
 export interface ConditionEvalTrace {
@@ -1692,6 +1696,9 @@ interface SingleNodeExecResult {
   nextBranches?: FlowBranchLabel[];
   failed: boolean;
   halted?: boolean;
+  errorMessage?: string;
+  errorStatusCode?: number;
+  httpResponse?: FlowRunLog['httpResponse'];
   pausedForApproval?: PendingApprovalTask;
   pausedForWait?: WaitingNodeTask;
   splitMessages?: NodeRedMessage[];
@@ -1710,13 +1717,28 @@ function buildInitialMsg(
   meta?: FlowExecutionMeta
 ): NodeRedMessage {
   const payload = { ...record, ...(meta?.extraPayload ?? {}) };
-  const triggerNode = flow.nodes.find((n) => n.type === 'trigger');
-  const configuredTopic = String(triggerNode?.config?.topic ?? '').trim();
+  const entryNode = flow.nodes.find(
+    (n) => n.type === 'trigger' || n.type === 'http_request' || n.type === 'mqtt_in'
+  );
+  const configuredTopic = String(
+    entryNode?.config?.topic ??
+      entryNode?.config?.topicPattern ??
+      entryNode?.config?.path ??
+      ''
+  ).trim();
   const flowProcessId = meta?.flowProcessId ?? makeFlowProcessId();
   return {
     _msgid: `msg_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
     topic: configuredTopic || `${flow.collectionId}/${eventType}`,
     payload,
+    httpMeta:
+      entryNode?.type === 'http_request'
+        ? {
+            method: String(entryNode.config.method ?? 'POST').toUpperCase(),
+            path: String(entryNode.config.path ?? '/api/v1/ingest'),
+            receivedAt: new Date().toISOString(),
+          }
+        : undefined,
     meta: {
       collectionId: flow.collectionId,
       recordId: record.id,
@@ -1825,6 +1847,475 @@ function executeSingleNodeCore(
           topic: outputMsg.topic,
           payload: outputMsg.payload,
           ...payloadObj,
+        },
+      },
+      outputMsg,
+      failed: false,
+      debugEntries,
+    };
+  }
+
+  if (node.type === 'http_request') {
+    const method = String(
+      outputMsg.httpMeta?.method ?? node.config.method ?? 'POST'
+    ).toUpperCase();
+    const path = String(
+      outputMsg.httpMeta?.path ?? node.config.path ?? `/api/v1/${flow.collectionId}`
+    );
+    const boundCol = workspace.collections.find((c) => c.id === flow.collectionId);
+    const inputJson = overrideInput ?? {
+      method,
+      path,
+      headers: outputMsg.headers ?? {},
+      query: outputMsg.query ?? {},
+      params: outputMsg.params ?? {},
+      payload: outputMsg.payload,
+    };
+
+    const authRes = verifyHttpRequestAuth(node, outputMsg, workspace);
+    if (!authRes.ok) {
+      outputMsg = { ...outputMsg, statusCode: authRes.statusCode };
+      return {
+        stepLog: {
+          nodeId: node.id,
+          nodeLabel: node.label,
+          nodeType: node.type,
+          flow_node_transaction_id: nodeTxId,
+          status: 'FAILED',
+          startedAt: now,
+          durationMs: 3,
+          inputJson,
+          outputJson: {
+            authenticated: false,
+            scheme: authRes.scheme,
+            vaultProfile: authRes.vaultProfileName,
+            statusCode: authRes.statusCode,
+            error: authRes.error,
+          },
+        },
+        outputMsg,
+        failed: true,
+        errorStatusCode: authRes.statusCode,
+        errorMessage: authRes.error,
+        debugEntries,
+      };
+    }
+
+    const valRes = validateHttpRequestInput(node, outputMsg, boundCol);
+    if (!valRes.ok) {
+      outputMsg = { ...outputMsg, statusCode: valRes.statusCode };
+      return {
+        stepLog: {
+          nodeId: node.id,
+          nodeLabel: node.label,
+          nodeType: node.type,
+          flow_node_transaction_id: nodeTxId,
+          status: 'FAILED',
+          startedAt: now,
+          durationMs: 4,
+          inputJson,
+          outputJson: {
+            authenticated: true,
+            scheme: authRes.scheme,
+            validated: false,
+            checksApplied: valRes.checksApplied,
+            statusCode: valRes.statusCode,
+            errors: valRes.errors,
+            error: valRes.errors.join(' | '),
+          },
+        },
+        outputMsg,
+        failed: true,
+        errorStatusCode: valRes.statusCode,
+        errorMessage: valRes.errors.join(' | '),
+        debugEntries,
+      };
+    }
+
+    let finalPayload: unknown = outputMsg.payload;
+    let ingestedRecordId: string | undefined;
+
+    if (
+      Boolean(node.config.autoIngestOnWrite) &&
+      boundCol &&
+      ['POST', 'PUT', 'PATCH'].includes(method) &&
+      outputMsg.payload &&
+      typeof outputMsg.payload === 'object' &&
+      !Array.isArray(outputMsg.payload)
+    ) {
+      const existingRows = workspace.records[boundCol.id] ?? [];
+      const candidateId = String(payloadObj.id ?? '');
+      const existing = candidateId ? existingRows.find((r) => r.id === candidateId) : undefined;
+      if (existing && (method === 'PUT' || method === 'PATCH')) {
+        const merged = applyDefaultsAndCoerce(
+          workspace,
+          boundCol.id,
+          { ...existing, ...payloadObj },
+          false,
+          actorRole
+        );
+        const updatedRec: CoreGridRecord = { ...merged, id: existing.id };
+        mutatedRecords.push({ collectionId: boundCol.id, mode: 'update', record: updatedRec });
+        finalPayload = updatedRec;
+        ingestedRecordId = updatedRec.id;
+      } else {
+        const createdBase = applyDefaultsAndCoerce(
+          workspace,
+          boundCol.id,
+          payloadObj,
+          true,
+          actorRole
+        );
+        const createdRec: CoreGridRecord = {
+          ...createdBase,
+          id:
+            typeof payloadObj.id === 'string' && payloadObj.id.trim()
+              ? payloadObj.id.trim()
+              : `${boundCol.id.slice(0, 3)}_${Date.now()}_${Math.floor(Math.random() * 100)}`,
+        };
+        mutatedRecords.push({ collectionId: boundCol.id, mode: 'create', record: createdRec });
+        finalPayload = createdRec;
+        ingestedRecordId = createdRec.id;
+      }
+    } else if (Boolean(node.config.autoSupplyOnGet) && boundCol && method === 'GET') {
+      const rows = workspace.records[boundCol.id] ?? [];
+      const q = outputMsg.query ?? {};
+      const filtered = rows.filter((row) =>
+        Object.entries(q).every(([qk, qv]) => {
+          if (qv === undefined || qv === '') return true;
+          return String(row[qk] ?? '').toLowerCase() === String(qv).toLowerCase();
+        })
+      );
+      finalPayload = {
+        collection: boundCol.id,
+        count: filtered.length,
+        records: filtered,
+      };
+    }
+
+    outputMsg = {
+      ...outputMsg,
+      topic: `${method} ${path}`,
+      statusCode: method === 'POST' && ingestedRecordId ? 201 : 200,
+      httpMeta: {
+        method,
+        path,
+        receivedAt: outputMsg.httpMeta?.receivedAt ?? now,
+        authenticatedAs: authRes.identity,
+      },
+      payload: finalPayload,
+    };
+
+    return {
+      stepLog: {
+        nodeId: node.id,
+        nodeLabel: node.label,
+        nodeType: node.type,
+        flow_node_transaction_id: nodeTxId,
+        status: 'SUCCESS',
+        startedAt: now,
+        durationMs: 6,
+        inputJson,
+        outputJson: {
+          authenticated: true,
+          scheme: authRes.scheme,
+          vaultProfile: authRes.vaultProfileName,
+          validated: true,
+          checksApplied: valRes.checksApplied,
+          method,
+          path,
+          ingestedRecordId,
+          statusCode: outputMsg.statusCode,
+          payload: outputMsg.payload,
+        },
+      },
+      outputMsg,
+      mutatedRecords,
+      failed: false,
+      debugEntries,
+    };
+  }
+
+  if (node.type === 'http_response') {
+    const resOut = resolveHttpResponseOutput(node, outputMsg);
+    const inputJson = overrideInput ?? {
+      statusCode: node.config.statusCode ?? outputMsg.statusCode ?? 200,
+      bodyMode: node.config.bodyMode ?? 'msg_payload',
+      payload: outputMsg.payload,
+      error: outputMsg.error,
+    };
+    if (!resOut.ok) {
+      return {
+        stepLog: {
+          nodeId: node.id,
+          nodeLabel: node.label,
+          nodeType: node.type,
+          flow_node_transaction_id: nodeTxId,
+          status: 'FAILED',
+          startedAt: now,
+          durationMs: 2,
+          inputJson,
+          outputJson: { error: resOut.error },
+        },
+        outputMsg,
+        failed: true,
+        errorStatusCode: 500,
+        errorMessage: resOut.error,
+        debugEntries,
+      };
+    }
+    const httpResponse: FlowRunLog['httpResponse'] = {
+      statusCode: resOut.statusCode,
+      headers: resOut.headers,
+      body: resOut.body,
+      path: outputMsg.httpMeta?.path,
+      method: outputMsg.httpMeta?.method,
+    };
+    outputMsg = {
+      ...outputMsg,
+      statusCode: resOut.statusCode,
+      payload: resOut.body,
+    };
+    return {
+      stepLog: {
+        nodeId: node.id,
+        nodeLabel: node.label,
+        nodeType: node.type,
+        flow_node_transaction_id: nodeTxId,
+        status: 'SUCCESS',
+        startedAt: now,
+        durationMs: 3,
+        inputJson,
+        outputJson: httpResponse,
+      },
+      outputMsg,
+      httpResponse,
+      failed: false,
+      debugEntries,
+    };
+  }
+
+  if (node.type === 'mqtt_in') {
+    const configId = String(node.config.integrationConfigId ?? '').trim();
+    const mqttProfile = configId
+      ? (workspace.integrationConfigs ?? []).find(
+          (c) => c.id === configId && (c.kind === 'mqtt_in' || c.kind === 'mqtt_out')
+        )
+      : undefined;
+    if (configId && !mqttProfile) {
+      const errMsg = `MQTT Subscribe profile "${configId}" not found in Configuration Vault.`;
+      return {
+        stepLog: {
+          nodeId: node.id,
+          nodeLabel: node.label,
+          nodeType: node.type,
+          flow_node_transaction_id: nodeTxId,
+          status: 'FAILED',
+          startedAt: now,
+          durationMs: 3,
+          inputJson: overrideInput ?? { integrationConfigId: configId },
+          outputJson: { subscribed: false, error: errMsg },
+        },
+        outputMsg,
+        failed: true,
+        errorStatusCode: 500,
+        errorMessage: errMsg,
+        debugEntries,
+      };
+    }
+    if (mqttProfile && !mqttProfile.enabled) {
+      const errMsg = `MQTT Subscribe profile "${mqttProfile.name}" is disabled.`;
+      return {
+        stepLog: {
+          nodeId: node.id,
+          nodeLabel: node.label,
+          nodeType: node.type,
+          flow_node_transaction_id: nodeTxId,
+          status: 'FAILED',
+          startedAt: now,
+          durationMs: 3,
+          inputJson: overrideInput ?? { integrationConfigId: configId },
+          outputJson: { subscribed: false, error: errMsg },
+        },
+        outputMsg,
+        failed: true,
+        errorStatusCode: 503,
+        errorMessage: errMsg,
+        debugEntries,
+      };
+    }
+
+    const brokerUrl = String(
+      node.config.brokerUrl ||
+        mqttProfile?.settings?.brokerUrl ||
+        'mqtts://broker.internal.acme:8883'
+    );
+    const topicPattern = String(
+      node.config.topicPattern || mqttProfile?.settings?.defaultTopicPattern || '#'
+    ).trim();
+    const qos = Number(node.config.qos ?? mqttProfile?.settings?.defaultQos ?? 1);
+    const payloadFormat = String(
+      node.config.payloadFormat || mqttProfile?.settings?.payloadFormat || 'json'
+    );
+    const incomingTopic = String(outputMsg.topic || topicPattern.replace(/[#\+]/g, 'sample'));
+    const inputJson = overrideInput ?? {
+      integrationConfigId: mqttProfile?.id || undefined,
+      integrationConfigName: mqttProfile?.name || 'Inline MQTT Broker',
+      brokerUrl,
+      topicPattern,
+      incomingTopic,
+      qos,
+      payloadFormat,
+      payload: outputMsg.payload,
+    };
+
+    if (topicPattern && !matchMqttTopic(topicPattern, incomingTopic)) {
+      const errMsg = `MQTT topic "${incomingTopic}" does not match subscription filter "${topicPattern}".`;
+      return {
+        stepLog: {
+          nodeId: node.id,
+          nodeLabel: node.label,
+          nodeType: node.type,
+          flow_node_transaction_id: nodeTxId,
+          status: 'FAILED',
+          startedAt: now,
+          durationMs: 3,
+          inputJson,
+          outputJson: { matchedTopic: false, error: errMsg },
+        },
+        outputMsg,
+        failed: true,
+        errorStatusCode: 400,
+        errorMessage: errMsg,
+        debugEntries,
+      };
+    }
+
+    let parsedPayload: unknown = outputMsg.payload;
+    if (payloadFormat === 'json' && typeof outputMsg.payload === 'string') {
+      try {
+        parsedPayload = JSON.parse(outputMsg.payload);
+      } catch {
+        const errMsg = 'MQTT Subscribe expected JSON payload but received malformed JSON string.';
+        return {
+          stepLog: {
+            nodeId: node.id,
+            nodeLabel: node.label,
+            nodeType: node.type,
+            flow_node_transaction_id: nodeTxId,
+            status: 'FAILED',
+            startedAt: now,
+            durationMs: 3,
+            inputJson,
+            outputJson: { error: errMsg },
+          },
+          outputMsg,
+          failed: true,
+          errorStatusCode: 400,
+          errorMessage: errMsg,
+          debugEntries,
+        };
+      }
+    }
+
+    const boundCol = workspace.collections.find((c) => c.id === flow.collectionId);
+    let ingestedRecordId: string | undefined;
+    if (
+      Boolean(node.config.autoIngest) &&
+      boundCol &&
+      parsedPayload &&
+      typeof parsedPayload === 'object' &&
+      !Array.isArray(parsedPayload)
+    ) {
+      const recObj = parsedPayload as Record<string, unknown>;
+      const existingRows = workspace.records[boundCol.id] ?? [];
+      const candidateId = String(recObj.id ?? '');
+      const existing = candidateId ? existingRows.find((r) => r.id === candidateId) : undefined;
+      if (existing) {
+        const merged = applyDefaultsAndCoerce(
+          workspace,
+          boundCol.id,
+          { ...existing, ...recObj },
+          false,
+          actorRole
+        );
+        const updatedRec: CoreGridRecord = { ...merged, id: existing.id };
+        mutatedRecords.push({ collectionId: boundCol.id, mode: 'update', record: updatedRec });
+        parsedPayload = updatedRec;
+        ingestedRecordId = updatedRec.id;
+      } else {
+        const coerced = applyDefaultsAndCoerce(workspace, boundCol.id, recObj, true, actorRole);
+        const createdRec: CoreGridRecord = {
+          ...coerced,
+          id:
+            typeof recObj.id === 'string' && recObj.id.trim()
+              ? recObj.id.trim()
+              : `${boundCol.id.slice(0, 3)}_${Date.now()}_${Math.floor(Math.random() * 100)}`,
+        };
+        mutatedRecords.push({ collectionId: boundCol.id, mode: 'create', record: createdRec });
+        parsedPayload = createdRec;
+        ingestedRecordId = createdRec.id;
+      }
+    }
+
+    outputMsg = {
+      ...outputMsg,
+      topic: incomingTopic,
+      payload: parsedPayload,
+    };
+
+    return {
+      stepLog: {
+        nodeId: node.id,
+        nodeLabel: node.label,
+        nodeType: node.type,
+        flow_node_transaction_id: nodeTxId,
+        status: 'SUCCESS',
+        startedAt: now,
+        durationMs: 5,
+        inputJson,
+        outputJson: {
+          subscribed: true,
+          brokerUrl,
+          topicPattern,
+          topic: incomingTopic,
+          qos,
+          ingestedRecordId,
+          payload: outputMsg.payload,
+        },
+      },
+      outputMsg,
+      mutatedRecords,
+      failed: false,
+      debugEntries,
+    };
+  }
+
+  if (node.type === 'catch_error') {
+    const errInfo = outputMsg.error ?? {
+      message: 'Triggered Catch Error handler',
+      statusCode: outputMsg.statusCode ?? 500,
+      source: { id: node.id, type: node.type, name: node.label },
+      timestamp: now,
+    };
+    return {
+      stepLog: {
+        nodeId: node.id,
+        nodeLabel: node.label,
+        nodeType: node.type,
+        flow_node_transaction_id: nodeTxId,
+        status: 'SUCCESS',
+        startedAt: now,
+        durationMs: 2,
+        inputJson: overrideInput ?? {
+          scope: node.config.scope ?? 'all',
+          caughtError: errInfo,
+          payload: outputMsg.payload,
+        },
+        outputJson: {
+          caught: true,
+          error: errInfo,
+          statusCode: errInfo.statusCode ?? 500,
         },
       },
       outputMsg,
@@ -3152,6 +3643,8 @@ function walkFlowFromNode(
   waitingTasks: WaitingNodeTask[];
   flowControlCommands: FlowControlCommand[];
   debugEntries: DebugMessageEntry[];
+  httpResponse?: FlowRunLog['httpResponse'];
+  caughtException?: FlowRunLog['caughtException'];
   status: 'SUCCESS' | 'FAILED' | 'WAITING_APPROVAL' | 'WAITING';
 } {
   const steps: StepExecutionLog[] = [];
@@ -3160,6 +3653,8 @@ function walkFlowFromNode(
   const waitingTasks: WaitingNodeTask[] = [];
   const flowControlCommands: FlowControlCommand[] = [];
   const debugEntries: DebugMessageEntry[] = [];
+  let httpResponse: FlowRunLog['httpResponse'] | undefined;
+  let caughtException: FlowRunLog['caughtException'] | undefined;
 
   if (!startNodeId) {
     return {
@@ -3177,11 +3672,14 @@ function walkFlowFromNode(
     nodeId: string;
     msg: NodeRedMessage;
     override?: Record<string, unknown>;
+    inCatchBranch?: boolean;
   }
 
   const queue: ExecFrame[] = [{ nodeId: startNodeId, msg: initialMsg, override: firstNodeOverrideInput }];
   const batchBuffers = new Map<string, NodeRedMessage[]>();
   let failed = false;
+  let handledByCatch = false;
+  let catchBranchFailed = false;
   let waitingApproval = false;
   let waitingNode = false;
   let iterations = 0;
@@ -3193,7 +3691,7 @@ function walkFlowFromNode(
     const node = flow.nodes.find((n) => n.id === frame.nodeId);
     if (!node) continue;
 
-    if (failed || waitingApproval || waitingNode) {
+    if (!frame.inCatchBranch && (failed || waitingApproval || waitingNode)) {
       if (!steps.some((s) => s.nodeId === node.id)) {
         steps.push({
           nodeId: node.id,
@@ -3216,6 +3714,10 @@ function walkFlowFromNode(
       if (nextId && !steps.some((s) => s.nodeId === nextId)) {
         queue.push({ nodeId: nextId, msg: frame.msg });
       }
+      continue;
+    }
+
+    if (frame.inCatchBranch && catchBranchFailed) {
       continue;
     }
 
@@ -3244,25 +3746,54 @@ function walkFlowFromNode(
       );
       steps.push(res.stepLog);
       debugEntries.push(...res.debugEntries);
+      if (res.httpResponse) httpResponse = res.httpResponse;
       if (res.mutatedRecords) createdAuditRecords.push(...res.mutatedRecords);
       if (res.flowControlCommands) flowControlCommands.push(...res.flowControlCommands);
-      if (res.failed) failed = true;
+      if (res.failed) {
+        if (frame.inCatchBranch) catchBranchFailed = true;
+        else failed = true;
+      }
       const nextId = findNextNodeId(flow, node.id, res.nextBranch);
-      if (nextId) queue.push({ nodeId: nextId, msg: res.outputMsg });
+      if (nextId) queue.push({ nodeId: nextId, msg: res.outputMsg, inCatchBranch: frame.inCatchBranch });
       continue;
     }
 
-    const res = executeSingleNode(
-      workspace,
-      flow,
-      node,
-      frame.msg,
-      actorRole,
-      callStack,
-      frame.override
-    );
+    let res: SingleNodeExecResult;
+    try {
+      res = executeSingleNode(
+        workspace,
+        flow,
+        node,
+        frame.msg,
+        actorRole,
+        callStack,
+        frame.override
+      );
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Unexpected flow node exception';
+      res = {
+        stepLog: {
+          nodeId: node.id,
+          nodeLabel: node.label,
+          nodeType: node.type,
+          flow_node_transaction_id: makeFlowNodeTransactionId(),
+          status: 'FAILED',
+          startedAt: new Date().toISOString(),
+          durationMs: 1,
+          inputJson: frame.override ?? { payload: frame.msg.payload },
+          outputJson: { error: errMsg, statusCode: 500 },
+        },
+        outputMsg: frame.msg,
+        failed: true,
+        errorMessage: errMsg,
+        errorStatusCode: 500,
+        debugEntries: [],
+      };
+    }
+
     steps.push(res.stepLog);
     debugEntries.push(...res.debugEntries);
+    if (res.httpResponse) httpResponse = res.httpResponse;
     if (res.mutatedRecords) createdAuditRecords.push(...res.mutatedRecords);
     if (res.extraApprovals) pendingApprovals.push(...res.extraApprovals);
     if (res.extraWaits) waitingTasks.push(...res.extraWaits);
@@ -3289,9 +3820,59 @@ function walkFlowFromNode(
     }
 
     if (res.failed) {
+      if (frame.inCatchBranch) {
+        catchBranchFailed = true;
+        continue;
+      }
       failed = true;
-      const nextId = findNextNodeId(flow, node.id);
-      if (nextId) queue.push({ nodeId: nextId, msg: res.outputMsg });
+      const errMessage =
+        res.errorMessage ??
+        String(res.stepLog.outputJson.error ?? res.stepLog.outputJson.warning ?? 'Node execution failed');
+      const errStatus =
+        res.errorStatusCode ??
+        (Number(res.stepLog.outputJson.statusCode ?? res.stepLog.outputJson.status) || 500);
+
+      const matchingCatches = flow.nodes.filter((cn) => {
+        if (cn.type !== 'catch_error' || cn.id === node.id) return false;
+        if (cn.config.scope === 'selected') {
+          const targets = Array.isArray(cn.config.targetNodeIds)
+            ? (cn.config.targetNodeIds as string[])
+            : [];
+          return targets.includes(node.id);
+        }
+        return true;
+      });
+
+      if (matchingCatches.length > 0) {
+        handledByCatch = true;
+        caughtException = {
+          nodeId: node.id,
+          nodeLabel: node.label,
+          message: errMessage,
+          statusCode: errStatus,
+        };
+        res.stepLog.outputJson = {
+          ...res.stepLog.outputJson,
+          caughtByCatchNodes: matchingCatches.map((c) => c.label),
+        };
+        const catchMsg: NodeRedMessage = {
+          ...res.outputMsg,
+          statusCode: errStatus,
+          error: {
+            message: errMessage,
+            statusCode: errStatus,
+            source: { id: node.id, type: node.type, name: node.label },
+            timestamp: new Date().toISOString(),
+            nodeTransactionId: res.stepLog.flow_node_transaction_id,
+          },
+        };
+        matchingCatches.forEach((cn) => {
+          queue.push({ nodeId: cn.id, msg: catchMsg, inCatchBranch: true });
+        });
+      } else {
+        const nextId = findNextNodeId(flow, node.id);
+        if (nextId) queue.push({ nodeId: nextId, msg: res.outputMsg });
+      }
       continue;
     }
 
@@ -3303,7 +3884,7 @@ function walkFlowFromNode(
       const nextId = findNextNodeId(flow, node.id);
       if (nextId) {
         res.splitMessages.forEach((partMsg) => {
-          queue.push({ nodeId: nextId, msg: partMsg });
+          queue.push({ nodeId: nextId, msg: partMsg, inCatchBranch: frame.inCatchBranch });
         });
       }
       continue;
@@ -3315,7 +3896,7 @@ function walkFlowFromNode(
         const edge = flow.edges.find((e) => e.source === node.id && e.branchLabel === br);
         if (edge && !seenTargets.has(edge.target)) {
           seenTargets.add(edge.target);
-          queue.push({ nodeId: edge.target, msg: res.outputMsg });
+          queue.push({ nodeId: edge.target, msg: res.outputMsg, inCatchBranch: frame.inCatchBranch });
         }
       });
       continue;
@@ -3328,7 +3909,7 @@ function walkFlowFromNode(
           : null
         : findNextNodeId(flow, node.id, res.nextBranch);
     if (nextId) {
-      queue.push({ nodeId: nextId, msg: res.outputMsg });
+      queue.push({ nodeId: nextId, msg: res.outputMsg, inCatchBranch: frame.inCatchBranch });
     }
   }
 
@@ -3339,13 +3920,16 @@ function walkFlowFromNode(
     waitingTasks,
     flowControlCommands,
     debugEntries,
-    status: failed
-      ? 'FAILED'
-      : waitingApproval
-      ? 'WAITING_APPROVAL'
-      : waitingNode
-      ? 'WAITING'
-      : 'SUCCESS',
+    httpResponse,
+    caughtException,
+    status:
+      (failed && !handledByCatch) || catchBranchFailed
+        ? 'FAILED'
+        : waitingApproval
+        ? 'WAITING_APPROVAL'
+        : waitingNode
+        ? 'WAITING'
+        : 'SUCCESS',
   };
 }
 
@@ -3400,11 +3984,14 @@ export function executeFlowPipeline(
     },
   };
 
-  const triggerNode = flow.nodes.find((n) => n.type === 'trigger') ?? flow.nodes[0];
+  const entryNode =
+    flow.nodes.find(
+      (n) => n.type === 'trigger' || n.type === 'http_request' || n.type === 'mqtt_in'
+    ) ?? flow.nodes[0];
   const walk = walkFlowFromNode(
     workspace,
     flow,
-    triggerNode ? triggerNode.id : null,
+    entryNode ? entryNode.id : null,
     scopedInitialMsg,
     actorRole,
     meta?.callStack ?? [flow.id]
@@ -3436,6 +4023,8 @@ export function executeFlowPipeline(
       startedAt,
       completedAt: new Date().toISOString(),
       steps: walk.steps,
+      httpResponse: walk.httpResponse,
+      caughtException: walk.caughtException,
     },
     createdAuditRecords: walk.createdAuditRecords,
     pendingApprovals: boundApprovals,

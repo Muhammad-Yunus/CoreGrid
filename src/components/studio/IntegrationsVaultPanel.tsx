@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   CheckCircle2,
@@ -19,6 +19,7 @@ import {
 import {
   decryptVaultSecret,
   encryptVaultSecret,
+  preloadVaultSecrets,
   rekeyIntegrationConfigs,
 } from '../../engine/cryptoVault';
 import {
@@ -33,6 +34,7 @@ interface IntegrationsVaultPanelProps {
   onUpdateWorkspace: (next: CoreGridWorkspace) => void;
   initialFilterKind?: IntegrationKind | 'all';
   onClose?: () => void;
+  mode?: 'modal' | 'tab';
 }
 
 interface IntegrationMeta {
@@ -67,12 +69,12 @@ export const INTEGRATION_KIND_META: Record<IntegrationKind, IntegrationMeta> = {
   },
   webhook: {
     kind: 'webhook',
-    title: 'HTTP Webhook',
-    subtitle: 'Base URL, auth scheme, timeout & API credentials',
+    title: 'HTTP Integration',
+    subtitle: 'Outbound webhooks & Inbound HTTP REST API auth credentials',
     icon: Globe,
     badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',
     secretFields: [
-      { key: 'authSecret', label: 'Bearer Token / API Key / Basic Secret (Encrypted)', placeholder: 'Bearer token or API key secret' },
+      { key: 'authSecret', label: 'Bearer Token / API Key / Basic Password (Encrypted)', placeholder: 'Bearer token, API key, or Basic auth password' },
     ],
   },
   mqtt_out: {
@@ -81,6 +83,16 @@ export const INTEGRATION_KIND_META: Record<IntegrationKind, IntegrationMeta> = {
     subtitle: 'Broker URL, client ID, QoS & broker auth secret',
     icon: Radio,
     badgeClass: 'bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200',
+    secretFields: [
+      { key: 'password', label: 'Broker Password / Client Secret (Encrypted)', placeholder: 'Broker password or token' },
+    ],
+  },
+  mqtt_in: {
+    kind: 'mqtt_in',
+    title: 'MQTT Subscribe',
+    subtitle: 'Inbound broker credentials, topic wildcard & QoS for data push',
+    icon: Radio,
+    badgeClass: 'bg-teal-50 text-teal-700 border-teal-200',
     secretFields: [
       { key: 'password', label: 'Broker Password / Client Secret (Encrypted)', placeholder: 'Broker password or token' },
     ],
@@ -97,7 +109,7 @@ export const INTEGRATION_KIND_META: Record<IntegrationKind, IntegrationMeta> = {
   },
 };
 
-const ALL_KINDS: IntegrationKind[] = ['telegram', 'email', 'webhook', 'mqtt_out', 'notification'];
+const ALL_KINDS: IntegrationKind[] = ['webhook', 'telegram', 'email', 'mqtt_out', 'mqtt_in', 'notification'];
 
 function defaultSettingsForKind(kind: IntegrationKind): Record<string, string | number | boolean> {
   switch (kind) {
@@ -114,18 +126,29 @@ function defaultSettingsForKind(kind: IntegrationKind): Record<string, string | 
       };
     case 'webhook':
       return {
+        usageScope: 'Both',
         baseUrl: 'https://api.example.com/v1',
         defaultMethod: 'POST',
         authType: 'Bearer Token',
+        authUsername: 'api_client',
         authHeaderName: 'Authorization',
         timeoutMs: 3000,
       };
     case 'mqtt_out':
       return {
         brokerUrl: 'mqtts://broker.internal.acme:8883',
-        clientId: `cg_${Math.floor(1000 + Math.random() * 9000)}`,
+        clientId: `cg_pub_${Math.floor(1000 + Math.random() * 9000)}`,
         username: 'mqtt_pub',
         defaultQos: 1,
+      };
+    case 'mqtt_in':
+      return {
+        brokerUrl: 'mqtts://broker.internal.acme:8883',
+        clientId: `cg_sub_${Math.floor(1000 + Math.random() * 9000)}`,
+        username: 'mqtt_sub',
+        defaultTopicPattern: 'ingest/+/events',
+        defaultQos: 1,
+        payloadFormat: 'json',
       };
     case 'notification':
       return {
@@ -140,6 +163,7 @@ export const IntegrationsVaultPanel: React.FC<IntegrationsVaultPanelProps> = ({
   onUpdateWorkspace,
   initialFilterKind = 'all',
   onClose,
+  mode = 'modal',
 }) => {
   const configs = workspace.integrationConfigs ?? [];
   const [filterKind, setFilterKind] = useState<IntegrationKind | 'all'>(initialFilterKind);
@@ -148,6 +172,10 @@ export const IntegrationsVaultPanel: React.FC<IntegrationsVaultPanelProps> = ({
   const [revealedSecrets, setRevealedSecrets] = useState<Record<string, string>>({});
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [rekeyBusy, setRekeyBusy] = useState(false);
+
+  useEffect(() => {
+    void preloadVaultSecrets(configs);
+  }, [configs]);
 
   const visibleConfigs = useMemo(
     () => (filterKind === 'all' ? configs : configs.filter((c) => c.kind === filterKind)),
@@ -285,24 +313,33 @@ export const IntegrationsVaultPanel: React.FC<IntegrationsVaultPanelProps> = ({
     );
   };
 
+  const isTab = mode === 'tab';
+
   return (
-    <div className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col">
-      {/* Header */}
-      <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/80 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-700">
-            <Lock className="w-4 h-4" />
+    <div className={isTab ? 'flex-1 overflow-y-auto p-5 bg-slate-50' : ''}>
+      <div
+        className={
+          isTab
+            ? 'max-w-[1600px] mx-auto bg-white border border-slate-200 rounded-lg overflow-hidden flex flex-col'
+            : 'bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col'
+        }
+      >
+        {/* Header */}
+        <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/80 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-700">
+              <Lock className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                Configuration Vault · Integration Profiles &amp; Credentials (AES-256-GCM)
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Centralized encrypted credentials for Flow Engine (HTTP Integration, Telegram,
+                3rd-Party Chat, SMTP Email, MQTT Publish &amp; MQTT Subscribe).
+              </p>
+            </div>
           </div>
-          <div>
-            <h3 className="text-sm font-semibold text-slate-900">
-              Integration Connections &amp; Encrypted Vault (AES-256-GCM)
-            </h3>
-            <p className="text-[11px] text-slate-500">
-              Configure multiple named credentials per integration (Telegram, SMTP, Webhook, MQTT,
-              Team Alert). Secrets are encrypted via Web Crypto before saving.
-            </p>
-          </div>
-        </div>
 
         <div className="flex items-center gap-2">
           <button
@@ -398,8 +435,12 @@ export const IntegrationsVaultPanel: React.FC<IntegrationsVaultPanelProps> = ({
       </div>
 
       {/* Main Split: Left Config List | Right Settings + Encrypted Secrets */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 min-h-[380px]">
-        <div className="lg:col-span-4 border-r border-slate-200 bg-slate-50/50 divide-y divide-slate-200 max-h-[500px] overflow-y-auto">
+      <div className={`grid grid-cols-1 lg:grid-cols-12 ${isTab ? 'min-h-[540px]' : 'min-h-[380px]'}`}>
+        <div
+          className={`lg:col-span-4 border-r border-slate-200 bg-slate-50/50 divide-y divide-slate-200 overflow-y-auto ${
+            isTab ? 'max-h-[680px]' : 'max-h-[500px]'
+          }`}
+        >
           {visibleConfigs.length === 0 ? (
             <div className="p-8 text-center text-xs text-slate-400">
               No integration configs yet. Click <strong>+</strong> above to add one.
@@ -452,7 +493,11 @@ export const IntegrationsVaultPanel: React.FC<IntegrationsVaultPanelProps> = ({
           )}
         </div>
 
-        <div className="lg:col-span-8 p-5 space-y-5 max-h-[500px] overflow-y-auto">
+        <div
+          className={`lg:col-span-8 p-5 space-y-5 overflow-y-auto ${
+            isTab ? 'max-h-[680px]' : 'max-h-[500px]'
+          }`}
+        >
           {!activeConfig ? (
             <div className="py-16 text-center text-xs text-slate-400">
               Select or create an integration configuration profile.
@@ -620,9 +665,23 @@ export const IntegrationsVaultPanel: React.FC<IntegrationsVaultPanelProps> = ({
 
                 {activeConfig.kind === 'webhook' && (
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Usage Scope
+                      </label>
+                      <select
+                        value={String(activeConfig.settings.usageScope ?? 'Both')}
+                        onChange={(e) => handleSettingChange('usageScope', e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white"
+                      >
+                        <option value="Both">Both (Outbound &amp; Inbound API)</option>
+                        <option value="Outbound Webhook">Outbound HTTP Webhook</option>
+                        <option value="Inbound HTTP API Auth">Inbound HTTP Request Auth</option>
+                      </select>
+                    </div>
                     <div className="sm:col-span-2">
                       <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                        Base URL / Default Endpoint
+                        Base URL / API Prefix
                       </label>
                       <input
                         type="text"
@@ -640,10 +699,11 @@ export const IntegrationsVaultPanel: React.FC<IntegrationsVaultPanelProps> = ({
                         onChange={(e) => handleSettingChange('defaultMethod', e.target.value)}
                         className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-md bg-white"
                       >
+                        <option value="GET">GET</option>
                         <option value="POST">POST</option>
                         <option value="PUT">PUT</option>
                         <option value="PATCH">PATCH</option>
-                        <option value="GET">GET</option>
+                        <option value="DELETE">DELETE</option>
                       </select>
                     </div>
                     <div>
@@ -672,6 +732,20 @@ export const IntegrationsVaultPanel: React.FC<IntegrationsVaultPanelProps> = ({
                         className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
                       />
                     </div>
+                    {String(activeConfig.settings.authType ?? '') === 'Basic Auth' && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                          Basic Auth Username
+                        </label>
+                        <input
+                          type="text"
+                          value={String(activeConfig.settings.authUsername ?? '')}
+                          onChange={(e) => handleSettingChange('authUsername', e.target.value)}
+                          placeholder="service_account"
+                          className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
+                        />
+                      </div>
+                    )}
                     <div>
                       <label className="block text-[11px] font-medium text-slate-600 mb-1">
                         Timeout (ms)
@@ -711,6 +785,83 @@ export const IntegrationsVaultPanel: React.FC<IntegrationsVaultPanelProps> = ({
                         <option value={0}>0 (At most once)</option>
                         <option value={1}>1 (At least once)</option>
                         <option value={2}>2 (Exactly once)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Client ID
+                      </label>
+                      <input
+                        type="text"
+                        value={String(activeConfig.settings.clientId ?? '')}
+                        onChange={(e) => handleSettingChange('clientId', e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Username
+                      </label>
+                      <input
+                        type="text"
+                        value={String(activeConfig.settings.username ?? '')}
+                        onChange={(e) => handleSettingChange('username', e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {activeConfig.kind === 'mqtt_in' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Broker URL
+                      </label>
+                      <input
+                        type="text"
+                        value={String(activeConfig.settings.brokerUrl ?? '')}
+                        onChange={(e) => handleSettingChange('brokerUrl', e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Default QoS
+                      </label>
+                      <select
+                        value={Number(activeConfig.settings.defaultQos ?? 1)}
+                        onChange={(e) => handleSettingChange('defaultQos', Number(e.target.value))}
+                        className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-md bg-white"
+                      >
+                        <option value={0}>0 (At most once)</option>
+                        <option value={1}>1 (At least once)</option>
+                        <option value={2}>2 (Exactly once)</option>
+                      </select>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Default Subscribe Topic Pattern (+ / # wildcards supported)
+                      </label>
+                      <input
+                        type="text"
+                        value={String(activeConfig.settings.defaultTopicPattern ?? '')}
+                        onChange={(e) => handleSettingChange('defaultTopicPattern', e.target.value)}
+                        placeholder="devices/+/telemetry or erp/orders/#"
+                        className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Payload Format
+                      </label>
+                      <select
+                        value={String(activeConfig.settings.payloadFormat ?? 'json')}
+                        onChange={(e) => handleSettingChange('payloadFormat', e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-md bg-white"
+                      >
+                        <option value="json">Parsed JSON Object</option>
+                        <option value="text">Raw Text / Buffer</option>
                       </select>
                     </div>
                     <div>
@@ -863,6 +1014,7 @@ export const IntegrationsVaultPanel: React.FC<IntegrationsVaultPanelProps> = ({
             </>
           )}
         </div>
+      </div>
       </div>
     </div>
   );

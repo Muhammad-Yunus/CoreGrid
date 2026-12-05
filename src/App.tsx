@@ -1,5 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ChevronDown, Grid2x2, Plus, RotateCcw } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  GitCommitHorizontal,
+  Grid2x2,
+  Plus,
+  RotateCcw,
+  X,
+} from 'lucide-react';
+import { CommitModal } from './components/common/CommitModal';
 import { AppRuntime } from './components/runtime/AppRuntime';
 import { PlatformStudio, StudioTab } from './components/studio/PlatformStudio';
 import { getGroupPathLabel, getWorkspaceRoles } from './engine/coreEngine';
@@ -63,9 +73,26 @@ export default function App() {
     activeMemberId,
     selectOrgMember,
     activeActor,
+    actorLabel,
     updateActiveWorkspace,
+    applyImportedSchema,
     createNewBlankWorkspace,
     resetDemo,
+    commits,
+    headCommit,
+    workingDiff,
+    uncommittedCount,
+    suggestedCommitMessage,
+    versionSettings,
+    setVersionSettings,
+    commitWorkspaceChanges,
+    rollbackToCommit,
+    commitModalOpen,
+    setCommitModalOpen,
+    commitPromptTriggered,
+    snoozeCommitPrompt,
+    lastAutoCommitNotice,
+    dismissAutoCommitNotice,
   } = useCoreGridStore();
 
   const workspaceRoles = getWorkspaceRoles(activeWorkspace);
@@ -172,29 +199,54 @@ export default function App() {
             </div>
           </div>
 
-          {/* Center: Primary Mode Switch */}
-          <div className="flex items-center p-1 bg-slate-100 border border-slate-200 rounded-lg shrink-0">
+          {/* Center: Primary Mode Switch + Commit Button */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center p-1 bg-slate-100 border border-slate-200 rounded-lg shrink-0">
+              <button
+                type="button"
+                onClick={() => setMode('runtime')}
+                className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  mode === 'runtime'
+                    ? 'bg-white text-slate-900 shadow-xs border border-slate-200/80'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                App Runtime
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('studio')}
+                className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  mode === 'studio'
+                    ? 'bg-white text-blue-700 shadow-xs border border-blue-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Platform Studio
+              </button>
+            </div>
+
             <button
               type="button"
-              onClick={() => setMode('runtime')}
-              className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                mode === 'runtime'
-                  ? 'bg-white text-slate-900 shadow-xs border border-slate-200/80'
-                  : 'text-slate-600 hover:text-slate-900'
+              onClick={() => setCommitModalOpen(true)}
+              title={
+                uncommittedCount > 0
+                  ? `${uncommittedCount} uncommitted change(s) — click to commit`
+                  : 'Working tree clean — click to view commit status'
+              }
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                uncommittedCount > 0
+                  ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
               }`}
             >
-              App Runtime
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('studio')}
-              className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                mode === 'studio'
-                  ? 'bg-white text-blue-700 shadow-xs border border-blue-200'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Platform Studio
+              <GitCommitHorizontal className="w-3.5 h-3.5" />
+              <span>Commit</span>
+              {uncommittedCount > 0 && (
+                <span className="font-mono tabular-nums font-semibold">
+                  · {uncommittedCount}
+                </span>
+              )}
             </button>
           </div>
 
@@ -265,9 +317,70 @@ export default function App() {
               activeTab={studioTab}
               onChangeTab={setStudioTab}
               onUpdateWorkspace={updateActiveWorkspace}
+              commits={commits}
+              headCommit={headCommit}
+              workingDiff={workingDiff}
+              suggestedCommitMessage={suggestedCommitMessage}
+              versionSettings={versionSettings}
+              onUpdateVersionSettings={setVersionSettings}
+              onCommit={(msg, type) => commitWorkspaceChanges(msg, type)}
+              onRollback={rollbackToCommit}
+              onApplyImportedSchema={applyImportedSchema}
             />
           )}
         </div>
+
+        {/* Commit & Uncommitted Changes Prompt Modal */}
+        <CommitModal
+          isOpen={commitModalOpen}
+          isAutoPrompt={commitPromptTriggered}
+          uncommittedCount={uncommittedCount}
+          diffItems={workingDiff.items}
+          suggestedMessage={suggestedCommitMessage}
+          authorLabel={actorLabel}
+          autoCommitEnabled={versionSettings.autoCommitEnabled}
+          onCommit={(msg) => commitWorkspaceChanges(msg, 'manual')}
+          onAutoCommitNow={() => commitWorkspaceChanges(undefined, 'autocommit')}
+          onSnooze={snoozeCommitPrompt}
+          onClose={() => setCommitModalOpen(false)}
+          onOpenVersioningTab={() => {
+            setMode('studio');
+            setStudioTab('versioning');
+          }}
+        />
+
+        {/* Auto-commit Checkpoint Toast */}
+        {lastAutoCommitNotice && (
+          <div className="fixed bottom-4 right-4 z-40 bg-white border border-slate-200 rounded-lg shadow-lg px-4 py-3 max-w-sm flex items-start gap-2.5 text-xs">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            <div className="flex-1 min-w-0">
+              <div className="font-semibold text-slate-900">
+                Auto-commit saved ({lastAutoCommitNotice.commitId})
+              </div>
+              <div className="text-slate-600 truncate mt-0.5">
+                {lastAutoCommitNotice.message}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  dismissAutoCommitNotice();
+                  setMode('studio');
+                  setStudioTab('versioning');
+                }}
+                className="text-blue-600 hover:underline font-medium mt-1"
+              >
+                View in Versioning
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={dismissAutoCommitNotice}
+              className="p-0.5 text-slate-400 hover:text-slate-700"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </div>
     </CoreGridErrorBoundary>
   );

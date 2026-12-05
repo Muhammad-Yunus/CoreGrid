@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertOctagon,
   AlertTriangle,
+  ArrowDownToLine,
   Ban,
   Bell,
   Bug,
@@ -24,12 +25,14 @@ import {
   Play,
   Plus,
   Radio,
+  Reply,
   RotateCcw,
   Scale,
   Send,
   Settings2,
   ShieldAlert,
   ShieldCheck,
+  ShieldX,
   SkipForward,
   Split,
   Trash2,
@@ -54,12 +57,18 @@ import {
   resolveFieldDefaultValue,
 } from '../../engine/coreEngine';
 import {
+  decryptVaultSecret,
+  encryptVaultSecret,
+  preloadVaultSecrets,
+} from '../../engine/cryptoVault';
+import {
   deriveConditionExpression,
   evalConditionExpression,
   evalDateTimeExpression,
   evaluateSwitchCases,
   getConditionNodeBranches,
   lintNodeRedScript,
+  normalizeAuthScheme,
   ScriptLintDiagnostic,
   validateConditionExpression,
   validateDateTimeExpression,
@@ -68,6 +77,7 @@ import {
 import {
   CoreGridRecord,
   CoreGridWorkspace,
+  EncryptedSecretEnvelope,
   FlowBranchLabel,
   FlowEdge,
   FlowNode,
@@ -103,6 +113,31 @@ interface NodeCatalogEntry {
 }
 
 const NODE_CATALOG: NodeCatalogEntry[] = [
+  // Inputs & REST API
+  {
+    type: 'http_request',
+    category: 'Inputs & REST API',
+    title: 'HTTP Request',
+    subtitle: 'Inbound REST endpoint + Auth',
+    icon: ArrowDownToLine,
+    badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',
+  },
+  {
+    type: 'http_response',
+    category: 'Inputs & REST API',
+    title: 'HTTP Response',
+    subtitle: 'Set status, headers & body',
+    icon: Reply,
+    badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  },
+  {
+    type: 'mqtt_in',
+    category: 'Inputs & REST API',
+    title: 'MQTT Subscribe',
+    subtitle: 'Inbound MQTT topic push',
+    icon: Radio,
+    badgeClass: 'bg-teal-50 text-teal-700 border-teal-200',
+  },
   // Logic & Scripting
   {
     type: 'function',
@@ -227,7 +262,7 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: Bell,
     badgeClass: 'bg-violet-50 text-violet-700 border-violet-200',
   },
-  // Data & Debug
+  // Data, Debug & Errors
   {
     type: 'record_mutate',
     category: 'Data & Debug',
@@ -252,14 +287,24 @@ const NODE_CATALOG: NodeCatalogEntry[] = [
     icon: Bug,
     badgeClass: 'bg-lime-50 text-lime-700 border-lime-300',
   },
+  {
+    type: 'catch_error',
+    category: 'Error Handling',
+    title: 'Catch Error',
+    subtitle: 'Global exception handler',
+    icon: ShieldX,
+    badgeClass: 'bg-rose-50 text-rose-700 border-rose-300',
+  },
 ];
 
 const PALETTE_CATEGORIES = [
+  'Inputs & REST API',
   'Logic & Script',
   'Sequence & Subflow',
   'Human-in-the-Loop',
   'Integrations',
   'Data & Debug',
+  'Error Handling',
 ];
 
 const TRIGGER_OPTIONS: Array<{ value: FlowTriggerEvent; label: string }> = [
@@ -357,11 +402,21 @@ function computeBezierPath(sx: number, sy: number, dx: number, dy: number) {
 
 function computeAutoLayout(flow: FlowSchema): FlowNode[] {
   const depth = new Map<string, number>();
-  const trigger = flow.nodes.find((n) => n.type === 'trigger') ?? flow.nodes[0];
-  if (!trigger) return flow.nodes;
+  const rootNodes = flow.nodes.filter(
+    (n) =>
+      n.type === 'trigger' ||
+      n.type === 'http_request' ||
+      n.type === 'mqtt_in' ||
+      n.type === 'catch_error'
+  );
+  const seeds = rootNodes.length > 0 ? rootNodes : flow.nodes.slice(0, 1);
+  if (seeds.length === 0) return flow.nodes;
 
-  const queue: string[] = [trigger.id];
-  depth.set(trigger.id, 0);
+  const queue: string[] = [];
+  seeds.forEach((s) => {
+    depth.set(s.id, 0);
+    queue.push(s.id);
+  });
 
   while (queue.length > 0) {
     const curr = queue.shift()!;
@@ -438,11 +493,15 @@ export const FlowEngineTab: React.FC<FlowEngineTabProps> = ({
   const [replayJsonText, setReplayJsonText] = useState<string>('');
   const [replayError, setReplayError] = useState<string | null>(null);
 
-  // Test Trigger Modal state
+  // Test Trigger / HTTP API Tester Modal state
   const [showTestModal, setShowTestModal] = useState(false);
   const [testTopic, setTestTopic] = useState('');
   const [testPayloadJson, setTestPayloadJson] = useState('');
   const [testPayloadError, setTestPayloadError] = useState<string | null>(null);
+  const [testHttpMethod, setTestHttpMethod] = useState('POST');
+  const [testHttpPath, setTestHttpPath] = useState('');
+  const [testHttpHeadersJson, setTestHttpHeadersJson] = useState('{\n  "Content-Type": "application/json"\n}');
+  const [testHttpQueryJson, setTestHttpQueryJson] = useState('{}');
 
   // Integration Vault drawer state
   const [vaultOpen, setVaultOpen] = useState(false);
@@ -453,9 +512,9 @@ export const FlowEngineTab: React.FC<FlowEngineTabProps> = ({
   const [newFlowName, setNewFlowName] = useState('');
   const [newFlowColId, setNewFlowColId] = useState(workspace.collections[0]?.id ?? '');
   const [newFlowEvent, setNewFlowEvent] = useState<FlowTriggerEvent>('onCreate');
-  const [newFlowTemplate, setNewFlowTemplate] = useState<'standard' | 'approval' | 'batch_script'>(
-    'standard'
-  );
+  const [newFlowTemplate, setNewFlowTemplate] = useState<
+    'standard' | 'approval' | 'batch_script' | 'rest_api'
+  >('standard');
 
   // Interactive Canvas Pan, Zoom, Node Drag & Edge Wiring State
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -499,6 +558,19 @@ export const FlowEngineTab: React.FC<FlowEngineTabProps> = ({
       setNewFlowColId(workspace.collections[0]?.id ?? '');
     }
   }, [workspace.collections, newFlowColId]);
+
+  // Preload encrypted Vault & node-level secrets into runtime cache for HTTP Auth & MQTT
+  useEffect(() => {
+    void preloadVaultSecrets(workspace.integrationConfigs ?? []);
+    workspace.flows.forEach((f) => {
+      f.nodes.forEach((n) => {
+        const env = n.config.authSecretEnv as EncryptedSecretEnvelope | undefined;
+        if (env && env.ciphertext) {
+          void decryptVaultSecret(env);
+        }
+      });
+    });
+  }, [workspace.integrationConfigs, workspace.flows]);
 
   const activeFlow = workspace.flows.find((f) => f.id === selectedFlowId);
   const flowRuns = workspace.executionLogs.filter(
@@ -797,7 +869,42 @@ export const FlowEngineTab: React.FC<FlowEngineTabProps> = ({
     const otherFlow = workspace.flows.find((f) => f.id !== activeFlow.id);
 
     let defaultConfig: Record<string, unknown> = {};
-    if (nodeType === 'rule_eval') {
+    if (nodeType === 'http_request') {
+      defaultConfig = {
+        method: 'POST',
+        path: `/api/v1/${activeFlow.collectionId}`,
+        authType: 'none',
+        authHeaderName: 'Authorization',
+        authUsername: '',
+        requiredFields: '',
+        validateCollectionSchema: true,
+        requestSchemaJson: '',
+        validationExpression: '',
+        validationErrorMessage: '',
+        autoIngestOnWrite: true,
+        autoSupplyOnGet: false,
+      };
+    } else if (nodeType === 'http_response') {
+      defaultConfig = {
+        statusCode: '{{msg.statusCode}}',
+        headersJson: '{\n  "Content-Type": "application/json"\n}',
+        bodyMode: 'msg_payload',
+        bodyTemplate: '{\n  "ok": true,\n  "data": {{msg.payload}}\n}',
+      };
+    } else if (nodeType === 'mqtt_in') {
+      defaultConfig = {
+        brokerUrl: 'mqtts://broker.internal.acme:8883',
+        topicPattern: `${activeFlow.collectionId}/+/ingest`,
+        qos: 1,
+        payloadFormat: 'json',
+        autoIngest: true,
+      };
+    } else if (nodeType === 'catch_error') {
+      defaultConfig = {
+        scope: 'all',
+        targetNodeIds: [],
+      };
+    } else if (nodeType === 'rule_eval') {
       defaultConfig = { decisionTableId: dtForCol?.id ?? '' };
     } else if (nodeType === 'condition') {
       const numField = col?.fields.find((f) => f.type === 'number' || f.type === 'currency');
@@ -813,7 +920,7 @@ export const FlowEngineTab: React.FC<FlowEngineTabProps> = ({
       };
     } else if (nodeType === 'function') {
       defaultConfig = {
-        script: `// Node-RED msg scripting\nconst val = Number(msg.payload.amount || 0);\nif (val > 5000) {\n  msg.payload.priority = 'HIGH';\n  node.warn('High value item detected: ' + val);\n} else {\n  msg.payload.priority = 'NORMAL';\n}\nreturn msg;`,
+        script: `// msg scripting\nconst val = Number(msg.payload.amount || 0);\nif (val > 5000) {\n  msg.payload.priority = 'HIGH';\n  node.warn('High value item detected: ' + val);\n} else {\n  msg.payload.priority = 'NORMAL';\n}\nreturn msg;`,
       };
     } else if (nodeType === 'transform') {
       defaultConfig = {
@@ -894,17 +1001,26 @@ export const FlowEngineTab: React.FC<FlowEngineTabProps> = ({
       };
     }
 
+    const isRootNode = ['http_request', 'mqtt_in', 'catch_error'].includes(nodeType);
+    const rootCount = activeFlow.nodes.filter((n) =>
+      ['trigger', 'http_request', 'mqtt_in', 'catch_error'].includes(n.type)
+    ).length;
+
     const newNode: FlowNode = {
       id: `node_${Date.now()}`,
       stepNumber: stepNum,
       type: nodeType,
       label: `${stepNum}. ${meta.title}`,
-      position: { x: nextX, y: nextY },
+      position: isRootNode ? { x: 50, y: 135 + rootCount * 145 } : { x: nextX, y: nextY },
       config: defaultConfig,
     };
 
     const nextEdges = [...activeFlow.edges];
-    if (lastNode && lastNode.type !== 'condition' && lastNode.type !== 'approval_wait') {
+    if (
+      lastNode &&
+      !isRootNode &&
+      !['condition', 'approval_wait', 'catch_error', 'http_response'].includes(lastNode.type)
+    ) {
       const hasOutgoing = nextEdges.some((e) => e.source === lastNode.id);
       if (!hasOutgoing) {
         nextEdges.push({
@@ -964,29 +1080,108 @@ export const FlowEngineTab: React.FC<FlowEngineTabProps> = ({
   const openTestTriggerModal = () => {
     if (!activeFlow) return;
     const sample = buildSchemaSamplePayload(workspace, activeFlow.collectionId);
-    setTestTopic(`${activeFlow.collectionId}/${activeFlow.triggerEvent}`);
+    const httpEntry = activeFlow.nodes.find((n) => n.type === 'http_request');
+    const mqttEntry = activeFlow.nodes.find((n) => n.type === 'mqtt_in');
+
+    if (httpEntry) {
+      const method = String(httpEntry.config.method ?? 'POST').toUpperCase();
+      const path = String(httpEntry.config.path ?? `/api/v1/${activeFlow.collectionId}`);
+      setTestHttpMethod(method);
+      setTestHttpPath(path);
+      setTestTopic(`${method} ${path}`);
+
+      const cfgId = String(httpEntry.config.integrationConfigId ?? '').trim();
+      const boundCfg = cfgId
+        ? (workspace.integrationConfigs ?? []).find((c) => c.id === cfgId && c.kind === 'webhook')
+        : undefined;
+      const useVaultAuth =
+        Boolean(boundCfg) && (httpEntry.config.authType === 'inherit' || !httpEntry.config.authType);
+      const scheme = normalizeAuthScheme(
+        useVaultAuth
+          ? String(boundCfg?.settings?.authType ?? 'none')
+          : String(httpEntry.config.authType ?? 'none')
+      );
+      const headerName = String(
+        (useVaultAuth ? boundCfg?.settings?.authHeaderName : httpEntry.config.authHeaderName) ||
+          (scheme === 'api_key' ? 'X-API-Key' : 'Authorization')
+      );
+      const defaultHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (scheme === 'bearer') defaultHeaders[headerName] = 'Bearer <paste-token>';
+      else if (scheme === 'basic') defaultHeaders[headerName] = 'Basic <base64(user:pass)>';
+      else if (scheme === 'api_key') defaultHeaders[headerName] = '<paste-api-key>';
+      setTestHttpHeadersJson(JSON.stringify(defaultHeaders, null, 2));
+      setTestHttpQueryJson('{}');
+    } else if (mqttEntry) {
+      const pattern = String(mqttEntry.config.topicPattern ?? `${activeFlow.collectionId}/ingest`);
+      setTestTopic(pattern.replace(/#/g, 'events/01').replace(/\+/g, 'device_01'));
+    } else {
+      setTestTopic(`${activeFlow.collectionId}/${activeFlow.triggerEvent}`);
+    }
+
     setTestPayloadJson(JSON.stringify(sample, null, 2));
     setTestPayloadError(null);
     setShowTestModal(true);
   };
 
-  const handleExecuteTestTrigger = (e: React.FormEvent) => {
+  const handleExecuteTestTrigger = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeFlow) return;
     try {
+      await preloadVaultSecrets(workspace.integrationConfigs ?? []);
+      for (const n of activeFlow.nodes) {
+        const env = n.config.authSecretEnv as EncryptedSecretEnvelope | undefined;
+        if (env && env.ciphertext) {
+          await decryptVaultSecret(env);
+        }
+      }
+
       const parsed = JSON.parse(testPayloadJson) as CoreGridRecord;
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         setTestPayloadError('msg.payload must be a JSON object.');
         return;
       }
+
+      const httpEntry = activeFlow.nodes.find((n) => n.type === 'http_request');
+      let parsedHeaders: Record<string, string> | undefined;
+      let parsedQuery: Record<string, string> | undefined;
+      if (httpEntry) {
+        const hObj = JSON.parse(testHttpHeadersJson || '{}') as Record<string, unknown>;
+        if (!hObj || typeof hObj !== 'object' || Array.isArray(hObj)) {
+          setTestPayloadError('Request Headers must be a JSON object.');
+          return;
+        }
+        parsedHeaders = Object.fromEntries(
+          Object.entries(hObj).map(([k, v]) => [k, String(v ?? '')])
+        );
+        const qObj = JSON.parse(testHttpQueryJson || '{}') as Record<string, unknown>;
+        if (!qObj || typeof qObj !== 'object' || Array.isArray(qObj)) {
+          setTestPayloadError('Query Params must be a JSON object.');
+          return;
+        }
+        parsedQuery = Object.fromEntries(
+          Object.entries(qObj).map(([k, v]) => [k, String(v ?? '')])
+        );
+      }
+
       const record: CoreGridRecord = {
         ...parsed,
         id: typeof parsed.id === 'string' && parsed.id ? parsed.id : `test_${Date.now()}`,
       };
       const initialMsg: NodeRedMessage = {
         _msgid: `msg_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
-        topic: testTopic.trim() || `${activeFlow.collectionId}/${activeFlow.triggerEvent}`,
+        topic: httpEntry
+          ? `${testHttpMethod} ${testHttpPath || String(httpEntry.config.path ?? '/')}`
+          : testTopic.trim() || `${activeFlow.collectionId}/${activeFlow.triggerEvent}`,
         payload: record,
+        headers: parsedHeaders,
+        query: parsedQuery,
+        httpMeta: httpEntry
+          ? {
+              method: testHttpMethod,
+              path: testHttpPath || String(httpEntry.config.path ?? '/'),
+              receivedAt: new Date().toISOString(),
+            }
+          : undefined,
         meta: {
           collectionId: activeFlow.collectionId,
           recordId: record.id,
@@ -1006,7 +1201,9 @@ export const FlowEngineTab: React.FC<FlowEngineTabProps> = ({
       } = executeFlowPipeline(workspace, activeFlow, record, activeFlow.triggerEvent, role, {
         transactionId: `manual_test_${Date.now()}`,
         idempotencyKey: `${activeFlow.id}:${record.id}:manual_${Date.now()}`,
-        triggeredBy: `Manual Inject (${activeFlow.triggerEvent})`,
+        triggeredBy: httpEntry
+          ? `HTTP ${testHttpMethod} ${testHttpPath}`
+          : `Manual Inject (${activeFlow.triggerEvent})`,
         initialMsg,
       });
 
@@ -1092,7 +1289,79 @@ export const FlowEngineTab: React.FC<FlowEngineTabProps> = ({
     let nodes: FlowNode[] = [];
     let edges: FlowEdge[] = [];
 
-    if (newFlowTemplate === 'approval') {
+    if (newFlowTemplate === 'rest_api') {
+      nodes = [
+        {
+          id: 'n_1',
+          stepNumber: 1,
+          type: 'http_request',
+          label: `1. HTTP Request: POST /api/v1/${newFlowColId}`,
+          position: { x: 50, y: 110 },
+          config: {
+            method: 'POST',
+            path: `/api/v1/${newFlowColId}`,
+            authType: 'none',
+            authHeaderName: 'Authorization',
+            requiredFields: displayKey,
+            validateCollectionSchema: true,
+            requestSchemaJson: '',
+            validationExpression: '',
+            validationErrorMessage: '',
+            autoIngestOnWrite: true,
+            autoSupplyOnGet: false,
+          },
+        },
+        {
+          id: 'n_2',
+          stepNumber: 2,
+          type: 'function',
+          label: '2. Script: Enrich Payload',
+          position: { x: 340, y: 110 },
+          config: {
+            script: `// Enrich inbound API payload\nmsg.payload.ingested_via = 'HTTP_REST_API';\nreturn msg;`,
+          },
+        },
+        {
+          id: 'n_3',
+          stepNumber: 3,
+          type: 'http_response',
+          label: '3. HTTP Response (201/200)',
+          position: { x: 630, y: 110 },
+          config: {
+            statusCode: '{{msg.statusCode}}',
+            headersJson: '{\n  "Content-Type": "application/json"\n}',
+            bodyMode: 'json',
+            bodyTemplate: '{\n  "ok": true,\n  "recordId": "{{msg.payload.id}}",\n  "data": {{msg.payload}}\n}',
+          },
+        },
+        {
+          id: 'n_4',
+          stepNumber: 4,
+          type: 'catch_error',
+          label: '4. Catch Error (Global)',
+          position: { x: 50, y: 265 },
+          config: { scope: 'all', targetNodeIds: [] },
+        },
+        {
+          id: 'n_5',
+          stepNumber: 5,
+          type: 'http_response',
+          label: '5. Error HTTP Response',
+          position: { x: 340, y: 265 },
+          config: {
+            statusCode: '{{msg.statusCode}}',
+            headersJson: '{\n  "Content-Type": "application/json"\n}',
+            bodyMode: 'msg_payload',
+            bodyTemplate: '',
+          },
+        },
+      ];
+      edges = [
+        { id: 'e1', source: 'n_1', target: 'n_2' },
+        { id: 'e2', source: 'n_2', target: 'n_3' },
+        { id: 'e3', source: 'n_4', target: 'n_5' },
+      ];
+    } else if (newFlowTemplate === 'approval') {
       nodes = [
         {
           id: 'n_1',
@@ -1343,7 +1612,7 @@ export const FlowEngineTab: React.FC<FlowEngineTabProps> = ({
             <div className="flex items-center gap-2">
               <Workflow className="w-4 h-4 text-blue-600" />
               <h2 className="text-sm font-semibold text-slate-900 font-display">
-                Node-RED Flow Studio
+                Flow Engine
               </h2>
             </div>
 
@@ -1534,7 +1803,7 @@ export const FlowEngineTab: React.FC<FlowEngineTabProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 whitespace-nowrap"
             >
               <Lock className="w-3.5 h-3.5 text-emerald-700" />
-              Integrations Vault ({(workspace.integrationConfigs ?? []).length})
+              Configuration Vault ({(workspace.integrationConfigs ?? []).length})
             </button>
             {activeFlow && (
               <button
@@ -1543,7 +1812,11 @@ export const FlowEngineTab: React.FC<FlowEngineTabProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap"
               >
                 <Play className="w-3.5 h-3.5 text-blue-600" />
-                Inject Test msg
+                {activeFlow.nodes.some((n) => n.type === 'http_request')
+                  ? 'Test HTTP Endpoint'
+                  : activeFlow.nodes.some((n) => n.type === 'mqtt_in')
+                  ? 'Simulate MQTT Push'
+                  : 'Inject Test msg'}
               </button>
             )}
             <button
@@ -1559,10 +1832,9 @@ export const FlowEngineTab: React.FC<FlowEngineTabProps> = ({
 
         {!activeFlow ? (
           <div className="bg-white border border-dashed border-slate-300 rounded-xl p-12 text-center">
-            <p className="text-sm font-semibold text-slate-800">No Node-RED Flows Configured</p>
+            <p className="text-sm font-semibold text-slate-800">No Flows Configured</p>
             <p className="text-xs text-slate-500 mt-1">
-              Create a workflow triggered by DB hooks (onCreate/onUpdate/onDelete), Rules, HTTP,
-              Webhooks, or MQTT topics.
+              Create a workflow triggered by DB hooks (onCreate/onUpdate/onDelete), Rules, HTTP REST endpoints, or MQTT subscriptions.
             </p>
             <button
               type="button"
@@ -1980,7 +2252,7 @@ export const FlowEngineTab: React.FC<FlowEngineTabProps> = ({
                             isSelected ? 'ring-2 ring-blue-600/50' : ''
                           }`}
                         >
-                          {node.type !== 'trigger' && (
+                          {!['trigger', 'http_request', 'mqtt_in', 'catch_error'].includes(node.type) && (
                             <button
                               type="button"
                               onMouseDown={(e) => {
@@ -2100,6 +2372,22 @@ export const FlowEngineTab: React.FC<FlowEngineTabProps> = ({
                                   ? `bool: ${deriveConditionExpression(node.config) || 'unset'}`
                                   : node.type === 'wait'
                                   ? `until: ${String(node.config.waitUntilExpr ?? 'now() + 5m')}`
+                                  : node.type === 'http_request'
+                                  ? `${String(node.config.method ?? 'POST')} ${String(node.config.path ?? '/')}`
+                                  : node.type === 'http_response'
+                                  ? `HTTP ${String(node.config.statusCode ?? '200')}`
+                                  : node.type === 'mqtt_in'
+                                  ? `sub: ${String(node.config.topicPattern ?? '#')}`
+                                  : node.type === 'catch_error'
+                                  ? `catch: ${
+                                      node.config.scope === 'selected'
+                                        ? `${
+                                            Array.isArray(node.config.targetNodeIds)
+                                              ? node.config.targetNodeIds.length
+                                              : 0
+                                          } node(s)`
+                                        : 'all exceptions'
+                                    }`
                                   : meta.title}
                               </span>
                               {runStatus && (
@@ -2819,8 +3107,58 @@ export const FlowEngineTab: React.FC<FlowEngineTabProps> = ({
                   )}
                 </div>
 
-                {/* Col 3: Step Payload & Output */}
+                {/* Col 3: Step Payload, Caught Exception & HTTP Response */}
                 <div className="lg:col-span-5 p-4 bg-slate-50/40 max-h-[360px] overflow-y-auto space-y-3">
+                  {activeRun?.caughtException && (
+                    <div className="p-2.5 rounded-md border border-rose-300 bg-rose-50 text-xs space-y-1">
+                      <div className="flex items-center justify-between gap-2 font-semibold text-rose-900">
+                        <span className="inline-flex items-center gap-1.5">
+                          <ShieldX className="w-3.5 h-3.5 text-rose-600" />
+                          Exception Caught
+                          {activeRun.caughtException.statusCode
+                            ? ` (HTTP ${activeRun.caughtException.statusCode})`
+                            : ''}
+                        </span>
+                        <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white border border-rose-200 text-rose-700">
+                          From: {activeRun.caughtException.nodeLabel}
+                        </span>
+                      </div>
+                      <p className="font-mono text-[11px] text-rose-800">
+                        {activeRun.caughtException.message}
+                      </p>
+                    </div>
+                  )}
+
+                  {activeRun?.httpResponse && (
+                    <div className="p-2.5 rounded-md border border-indigo-200 bg-indigo-50/60 text-xs space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-indigo-950">
+                          <Reply className="w-3.5 h-3.5 text-indigo-600" />
+                          HTTP Response Returned
+                          {activeRun.httpResponse.method && activeRun.httpResponse.path && (
+                            <span className="font-mono text-[10px] text-indigo-700">
+                              ({activeRun.httpResponse.method} {activeRun.httpResponse.path})
+                            </span>
+                          )}
+                        </span>
+                        <span
+                          className={`font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+                            activeRun.httpResponse.statusCode >= 400
+                              ? 'bg-rose-50 text-rose-700 border-rose-200'
+                              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          }`}
+                        >
+                          HTTP {activeRun.httpResponse.statusCode}
+                        </span>
+                      </div>
+                      <pre className="p-2 text-[11px] font-mono bg-white border border-indigo-200/80 rounded text-slate-800 overflow-x-auto max-h-28">
+                        {typeof activeRun.httpResponse.body === 'string'
+                          ? activeRun.httpResponse.body
+                          : JSON.stringify(activeRun.httpResponse.body, null, 2)}
+                      </pre>
+                    </div>
+                  )}
+
                   {activeStep ? (
                     <>
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2911,109 +3249,182 @@ export const FlowEngineTab: React.FC<FlowEngineTabProps> = ({
         )}
       </div>
 
-      {/* Inject Test msg Modal */}
-      {showTestModal && activeFlow && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-lg overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-              <h3 className="text-sm font-semibold text-slate-900">
-                Inject Node-RED msg: {activeFlow.name}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowTestModal(false)}
-                className="p-1 text-slate-400 hover:text-slate-700"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <form onSubmit={handleExecuteTestTrigger} className="p-5 space-y-4">
-              {boundColRecords.length > 0 && (
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Load Existing Record from{' '}
-                    <span className="font-mono">{activeFlow.collectionId}</span>
-                  </label>
-                  <select
-                    defaultValue=""
-                    onChange={(e) => {
-                      const rec = boundColRecords.find((r) => r.id === e.target.value);
-                      if (rec) {
-                        setTestPayloadJson(JSON.stringify(rec, null, 2));
-                        setTestPayloadError(null);
-                      }
-                    }}
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-md bg-white"
-                  >
-                    <option value="" disabled>
-                      Select a record to populate msg.payload...
-                    </option>
-                    {boundColRecords.map((rec) => (
-                      <option key={rec.id} value={rec.id}>
-                        {String(
-                          boundColSchema ? rec[boundColSchema.displayField] ?? rec.id : rec.id
-                        )}{' '}
-                        ({rec.id})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">msg.topic</label>
-                <input
-                  type="text"
-                  value={testTopic}
-                  onChange={(e) => setTestTopic(e.target.value)}
-                  className="w-full px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
-                />
-              </div>
-
-              <div>
-                <LightCodeEditor
-                  value={testPayloadJson}
-                  onChange={(next) => {
-                    setTestPayloadJson(next);
-                    setTestPayloadError(null);
-                  }}
-                  language="json"
-                  label="msg.payload (JSON)"
-                  heightClass="h-[185px]"
-                  showLintPanel
-                />
-                {testPayloadError && (
-                  <p className="text-xs text-rose-600 mt-1">{testPayloadError}</p>
-                )}
-              </div>
-
-              <div className="flex justify-end gap-2.5 pt-2 border-t border-slate-100">
+      {/* Inject Test msg / HTTP API / MQTT Simulator Modal */}
+      {showTestModal && activeFlow && (() => {
+        const httpEntry = activeFlow.nodes.find((n) => n.type === 'http_request');
+        const mqttEntry = activeFlow.nodes.find((n) => n.type === 'mqtt_in');
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+            <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50 shrink-0">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  {httpEntry
+                    ? `HTTP Request Tester: ${activeFlow.name}`
+                    : mqttEntry
+                    ? `MQTT Push Simulator: ${activeFlow.name}`
+                    : `Inject Flow msg: ${activeFlow.name}`}
+                </h3>
                 <button
                   type="button"
                   onClick={() => setShowTestModal(false)}
-                  className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md"
+                  className="p-1 text-slate-400 hover:text-slate-700"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
-                >
-                  <Play className="w-3.5 h-3.5" />
-                  Inject msg
+                  <X className="w-4 h-4" />
                 </button>
               </div>
-            </form>
+              <form
+                onSubmit={(e) => {
+                  void handleExecuteTestTrigger(e);
+                }}
+                className="p-5 space-y-4 overflow-y-auto"
+              >
+                {boundColRecords.length > 0 && (
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Load Existing Record from{' '}
+                      <span className="font-mono">{activeFlow.collectionId}</span>
+                    </label>
+                    <select
+                      defaultValue=""
+                      onChange={(e) => {
+                        const rec = boundColRecords.find((r) => r.id === e.target.value);
+                        if (rec) {
+                          setTestPayloadJson(JSON.stringify(rec, null, 2));
+                          setTestPayloadError(null);
+                        }
+                      }}
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-md bg-white"
+                    >
+                      <option value="" disabled>
+                        Select a record to populate msg.payload...
+                      </option>
+                      {boundColRecords.map((rec) => (
+                        <option key={rec.id} value={rec.id}>
+                          {String(
+                            boundColSchema ? rec[boundColSchema.displayField] ?? rec.id : rec.id
+                          )}{' '}
+                          ({rec.id})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {httpEntry ? (
+                  <>
+                    <div className="grid grid-cols-4 gap-2">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Method
+                        </label>
+                        <select
+                          value={testHttpMethod}
+                          onChange={(e) => setTestHttpMethod(e.target.value)}
+                          className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-md bg-white"
+                        >
+                          {['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="col-span-3">
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Endpoint Path
+                        </label>
+                        <input
+                          type="text"
+                          value={testHttpPath}
+                          onChange={(e) => setTestHttpPath(e.target.value)}
+                          className="w-full px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
+                        />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <LightCodeEditor
+                        value={testHttpHeadersJson}
+                        onChange={(next) => {
+                          setTestHttpHeadersJson(next);
+                          setTestPayloadError(null);
+                        }}
+                        language="json"
+                        label="Request Headers (Auth / Content-Type)"
+                        heightClass="h-[105px]"
+                        showLineNumbers={false}
+                      />
+                      <LightCodeEditor
+                        value={testHttpQueryJson}
+                        onChange={(next) => {
+                          setTestHttpQueryJson(next);
+                          setTestPayloadError(null);
+                        }}
+                        language="json"
+                        label="Query Params (?key=value)"
+                        heightClass="h-[105px]"
+                        showLineNumbers={false}
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      {mqttEntry ? 'Incoming MQTT Topic (msg.topic)' : 'msg.topic'}
+                    </label>
+                    <input
+                      type="text"
+                      value={testTopic}
+                      onChange={(e) => setTestTopic(e.target.value)}
+                      className="w-full px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <LightCodeEditor
+                    value={testPayloadJson}
+                    onChange={(next) => {
+                      setTestPayloadJson(next);
+                      setTestPayloadError(null);
+                    }}
+                    language="json"
+                    label={httpEntry ? 'Request Body (msg.payload JSON)' : 'msg.payload (JSON)'}
+                    heightClass="h-[165px]"
+                    showLintPanel
+                  />
+                  {testPayloadError && (
+                    <p className="text-xs text-rose-600 mt-1">{testPayloadError}</p>
+                  )}
+                </div>
+
+                <div className="flex justify-end gap-2.5 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setShowTestModal(false)}
+                    className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    {httpEntry ? 'Send HTTP Request' : mqttEntry ? 'Publish MQTT Push' : 'Inject msg'}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* New Flow Modal */}
       {showNewFlowModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-md overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-              <h3 className="text-sm font-semibold text-slate-900">Create Node-RED Flow</h3>
+              <h3 className="text-sm font-semibold text-slate-900">Create Flow</h3>
               <button
                 type="button"
                 onClick={() => setShowNewFlowModal(false)}
@@ -3030,7 +3441,7 @@ export const FlowEngineTab: React.FC<FlowEngineTabProps> = ({
                   required
                   value={newFlowName}
                   onChange={(e) => setNewFlowName(e.target.value)}
-                  placeholder="e.g. PO_Human_Approval_Flow"
+                  placeholder="e.g. PO_REST_Ingest_API"
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md font-mono"
                 />
               </div>
@@ -3074,14 +3485,21 @@ export const FlowEngineTab: React.FC<FlowEngineTabProps> = ({
                 </label>
                 <select
                   value={newFlowTemplate}
-                  onChange={(e) =>
-                    setNewFlowTemplate(
-                      e.target.value as 'standard' | 'approval' | 'batch_script'
-                    )
-                  }
+                  onChange={(e) => {
+                    const nextTpl = e.target.value as
+                      | 'standard'
+                      | 'approval'
+                      | 'batch_script'
+                      | 'rest_api';
+                    setNewFlowTemplate(nextTpl);
+                    if (nextTpl === 'rest_api') setNewFlowEvent('http_in');
+                  }}
                   className="w-full px-3 py-2 text-xs border border-slate-300 rounded-md bg-white"
                 >
                   <option value="standard">Rule Eval + Condition + Webhook</option>
+                  <option value="rest_api">
+                    HTTP Request API + Validation + Catch Error + HTTP Response
+                  </option>
                   <option value="approval">
                     Human Approval Gate + Telegram + Email + Audit
                   </option>
@@ -3143,17 +3561,27 @@ const InlineNodeConfigEditor: React.FC<InlineNodeConfigEditorProps> = ({
   const otherNodes = flow.nodes.filter((n) => n.id !== node.id);
   const config = node.config;
 
+  const [nodeSecretDraft, setNodeSecretDraft] = useState('');
+  const [savingNodeSecret, setSavingNodeSecret] = useState(false);
+
+  useEffect(() => {
+    setNodeSecretDraft('');
+  }, [node.id]);
+
   const setCfg = (patch: Record<string, unknown>) => {
     onChange({ ...node, config: { ...config, ...patch } });
   };
 
   const renderIntegrationSelector = (kind: IntegrationKind, title: string) => {
-    const profiles = (workspace.integrationConfigs ?? []).filter((p) => p.kind === kind);
+    const profiles = (workspace.integrationConfigs ?? []).filter((p) =>
+      kind === 'mqtt_in' ? p.kind === 'mqtt_in' || p.kind === 'mqtt_out' : p.kind === kind
+    );
     const selectedProfile = profiles.find((p) => p.id === String(config.integrationConfigId ?? ''));
     const getProfileSummary = (p: (typeof profiles)[number]) =>
       String(
         p.settings?.baseUrl ||
           p.settings?.brokerUrl ||
+          p.settings?.defaultTopicPattern ||
           p.settings?.smtpHost ||
           p.settings?.defaultChatId ||
           p.settings?.defaultChannel ||
@@ -3173,7 +3601,7 @@ const InlineNodeConfigEditor: React.FC<InlineNodeConfigEditorProps> = ({
             onClick={() => onOpenVault?.(kind)}
             className="text-[10px] font-semibold text-blue-700 hover:underline"
           >
-            Manage Vault ({profiles.length})
+            Manage Config ({profiles.length})
           </button>
         </div>
         <select
@@ -3185,11 +3613,15 @@ const InlineNodeConfigEditor: React.FC<InlineNodeConfigEditorProps> = ({
               const baseUrl = String(picked.settings?.baseUrl ?? '');
               const brokerUrl = String(picked.settings?.brokerUrl ?? '');
               const defaultChatId = String(picked.settings?.defaultChatId ?? '');
+              const defaultTopicPattern = String(picked.settings?.defaultTopicPattern ?? '');
               if (kind === 'webhook' && baseUrl && !String(config.url ?? '').trim()) {
                 patch.url = baseUrl;
               }
-              if (kind === 'mqtt_out' && brokerUrl && !String(config.brokerUrl ?? '').trim()) {
+              if ((kind === 'mqtt_out' || kind === 'mqtt_in') && brokerUrl && !String(config.brokerUrl ?? '').trim()) {
                 patch.brokerUrl = brokerUrl;
+              }
+              if (kind === 'mqtt_in' && defaultTopicPattern && !String(config.topicPattern ?? '').trim()) {
+                patch.topicPattern = defaultTopicPattern;
               }
               if (kind === 'telegram' && defaultChatId && !String(config.chatId ?? '').trim()) {
                 patch.chatId = defaultChatId;
@@ -3326,6 +3758,435 @@ const InlineNodeConfigEditor: React.FC<InlineNodeConfigEditorProps> = ({
           </div>
         </div>
       )}
+
+      {node.type === 'http_request' && (() => {
+        const authMode = String(config.authType ?? 'none');
+        const authSecretEnv = config.authSecretEnv as EncryptedSecretEnvelope | undefined;
+        return (
+          <div className="space-y-3">
+            {renderIntegrationSelector('webhook', 'HTTP Auth / Integration')}
+
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">Method</label>
+                <select
+                  value={String(config.method ?? 'POST')}
+                  onChange={(e) => setCfg({ method: e.target.value })}
+                  className="w-full px-2 py-1.5 text-xs font-mono border border-slate-300 rounded bg-white"
+                >
+                  {['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="col-span-2">
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Endpoint Path
+                </label>
+                <input
+                  type="text"
+                  value={String(config.path ?? `/api/v1/${flow.collectionId}`)}
+                  onChange={(e) => setCfg({ path: e.target.value })}
+                  placeholder="/api/v1/purchase_orders"
+                  className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded"
+                />
+              </div>
+            </div>
+
+            {/* Authentication Settings */}
+            <div className="p-2.5 rounded-md border border-slate-200 bg-slate-50/70 space-y-2">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-600 flex items-center gap-1">
+                <Lock className="w-3 h-3 text-blue-600" />
+                Authentication Settings
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] font-medium text-slate-600 mb-0.5">
+                    Auth Scheme
+                  </label>
+                  <select
+                    value={authMode}
+                    onChange={(e) => {
+                      const nextAuth = e.target.value;
+                      setCfg({
+                        authType: nextAuth,
+                        authHeaderName:
+                          nextAuth === 'api_key' ? 'X-API-Key' : 'Authorization',
+                      });
+                    }}
+                    className="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white"
+                  >
+                    <option value="none">None (Public)</option>
+                    <option value="inherit">Inherit from Vault Profile</option>
+                    <option value="bearer">Bearer Token</option>
+                    <option value="basic">Basic Auth</option>
+                    <option value="api_key">API Key Header</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-medium text-slate-600 mb-0.5">
+                    Header Name
+                  </label>
+                  <input
+                    type="text"
+                    value={String(
+                      config.authHeaderName ?? (authMode === 'api_key' ? 'X-API-Key' : 'Authorization')
+                    )}
+                    onChange={(e) => setCfg({ authHeaderName: e.target.value })}
+                    className="w-full px-2 py-1.5 text-xs font-mono border border-slate-300 rounded bg-white"
+                  />
+                </div>
+              </div>
+
+              {authMode === 'basic' && (
+                <div>
+                  <label className="block text-[10px] font-medium text-slate-600 mb-0.5">
+                    Expected Username (Basic Auth)
+                  </label>
+                  <input
+                    type="text"
+                    value={String(config.authUsername ?? '')}
+                    onChange={(e) => setCfg({ authUsername: e.target.value })}
+                    placeholder="api_client"
+                    className="w-full px-2 py-1.5 text-xs font-mono border border-slate-300 rounded bg-white"
+                  />
+                </div>
+              )}
+
+              {['bearer', 'basic', 'api_key'].includes(authMode) && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="font-medium text-slate-600">
+                      Encrypted Endpoint Secret (AES-GCM)
+                    </span>
+                    {authSecretEnv && (
+                      <span className="font-mono text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                        Saved ({authSecretEnv.maskedPreview})
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="password"
+                      value={nodeSecretDraft}
+                      onChange={(e) => setNodeSecretDraft(e.target.value)}
+                      placeholder={
+                        authSecretEnv
+                          ? 'Enter new secret to rotate...'
+                          : 'Enter token / API key / password...'
+                      }
+                      className="flex-1 px-2 py-1 text-xs font-mono border border-slate-300 rounded bg-white"
+                    />
+                    <button
+                      type="button"
+                      disabled={!nodeSecretDraft.trim() || savingNodeSecret}
+                      onClick={async () => {
+                        if (!nodeSecretDraft.trim()) return;
+                        setSavingNodeSecret(true);
+                        try {
+                          const env = await encryptVaultSecret(nodeSecretDraft.trim());
+                          await decryptVaultSecret(env);
+                          setCfg({ authSecretEnv: env });
+                          setNodeSecretDraft('');
+                        } finally {
+                          setSavingNodeSecret(false);
+                        }
+                      }}
+                      className="px-2.5 py-1 text-[11px] font-medium text-white bg-emerald-600 rounded hover:bg-emerald-700 disabled:opacity-40 whitespace-nowrap"
+                    >
+                      {savingNodeSecret ? 'Encrypting...' : 'Encrypt'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Ingestion / Supply toggles */}
+            <div className="p-2.5 rounded-md border border-slate-200 bg-white space-y-1.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                Collection Data Binding ({flow.collectionId})
+              </div>
+              <label className="flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(config.autoIngestOnWrite)}
+                  onChange={(e) => setCfg({ autoIngestOnWrite: e.target.checked })}
+                  className="rounded border-slate-300"
+                />
+                <span>Auto-ingest POST/PUT/PATCH body into collection</span>
+              </label>
+              <label className="flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(config.autoSupplyOnGet)}
+                  onChange={(e) => setCfg({ autoSupplyOnGet: e.target.checked })}
+                  className="rounded border-slate-300"
+                />
+                <span>Auto-supply collection records on GET (with ?query filters)</span>
+              </label>
+            </div>
+
+            {/* Request Validation Check */}
+            <div className="p-2.5 rounded-md border border-slate-200 bg-slate-50/70 space-y-2">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">
+                Request Validation Check (Returns HTTP 422)
+              </div>
+              <label className="flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(config.validateCollectionSchema)}
+                  onChange={(e) => setCfg({ validateCollectionSchema: e.target.checked })}
+                  className="rounded border-slate-300"
+                />
+                <span>Validate against {flow.collectionId} schema types &amp; required fields</span>
+              </label>
+              <div>
+                <label className="block text-[10px] font-medium text-slate-600 mb-0.5">
+                  Required Fields (comma-separated)
+                </label>
+                <input
+                  type="text"
+                  value={String(config.requiredFields ?? '')}
+                  onChange={(e) => setCfg({ requiredFields: e.target.value })}
+                  placeholder="po_number, vendor_id, amount"
+                  className="w-full px-2 py-1 text-xs font-mono border border-slate-300 rounded bg-white"
+                />
+              </div>
+              <LightCodeEditor
+                value={String(config.validationExpression ?? '')}
+                onChange={(next) => setCfg({ validationExpression: next })}
+                language="expression"
+                lintContext={{
+                  knownFields: (boundCollection?.fields ?? []).map((f) => f.name),
+                  requireBooleanResult: true,
+                }}
+                label="Validation Expression (must eval true)"
+                placeholder="msg.payload.amount > 0 && msg.payload.po_number != ''"
+                heightClass="h-[72px]"
+                showLineNumbers={false}
+                wrapLines
+              />
+              <div>
+                <label className="block text-[10px] font-medium text-slate-600 mb-0.5">
+                  Custom Validation Error Message
+                </label>
+                <input
+                  type="text"
+                  value={String(config.validationErrorMessage ?? '')}
+                  onChange={(e) => setCfg({ validationErrorMessage: e.target.value })}
+                  placeholder="Optional custom 422 message"
+                  className="w-full px-2 py-1 text-xs border border-slate-300 rounded bg-white"
+                />
+              </div>
+              <LightCodeEditor
+                value={String(config.requestSchemaJson ?? '')}
+                onChange={(next) => setCfg({ requestSchemaJson: next })}
+                language="json"
+                label="Request JSON Schema (optional)"
+                placeholder={'{\n  "required": ["po_number"],\n  "properties": { "amount": { "type": "number", "minimum": 1 } }\n}'}
+                heightClass="h-[95px]"
+                showLineNumbers={false}
+              />
+            </div>
+          </div>
+        );
+      })()}
+
+      {node.type === 'http_response' && (
+        <div className="space-y-2.5">
+          <div>
+            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+              HTTP Status Code (static or {'{{msg.statusCode}}'})
+            </label>
+            <input
+              type="text"
+              value={String(config.statusCode ?? '{{msg.statusCode}}')}
+              onChange={(e) => setCfg({ statusCode: e.target.value })}
+              className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded"
+            />
+            <div className="flex flex-wrap gap-1 mt-1.5">
+              {['{{msg.statusCode}}', '200', '201', '400', '401', '422', '500'].map((sc) => (
+                <button
+                  key={sc}
+                  type="button"
+                  onClick={() => setCfg({ statusCode: sc })}
+                  className="px-1.5 py-0.5 text-[10px] font-mono bg-slate-100 hover:bg-indigo-50 text-slate-700 rounded border border-slate-200"
+                >
+                  {sc}
+                </button>
+              ))}
+            </div>
+          </div>
+          <LightCodeEditor
+            value={String(
+              config.headersJson ?? '{\n  "Content-Type": "application/json"\n}'
+            )}
+            onChange={(next) => setCfg({ headersJson: next })}
+            language="json"
+            label="Response Headers (JSON)"
+            heightClass="h-[88px]"
+            showLineNumbers={false}
+          />
+          <div>
+            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+              Response Body Mode
+            </label>
+            <select
+              value={String(config.bodyMode ?? 'msg_payload')}
+              onChange={(e) => setCfg({ bodyMode: e.target.value })}
+              className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
+            >
+              <option value="msg_payload">Forward msg.payload (or msg.error on 4xx/5xx)</option>
+              <option value="json">Custom JSON Template</option>
+              <option value="template">Plain Text / Custom Template</option>
+            </select>
+          </div>
+          {String(config.bodyMode ?? 'msg_payload') !== 'msg_payload' && (
+            <LightCodeEditor
+              value={String(config.bodyTemplate ?? '')}
+              onChange={(next) => setCfg({ bodyTemplate: next })}
+              language={config.bodyMode === 'json' ? 'json' : 'template'}
+              label="Response Body Template"
+              heightClass="h-[100px]"
+              showLineNumbers={false}
+              wrapLines
+            />
+          )}
+        </div>
+      )}
+
+      {node.type === 'mqtt_in' && (
+        <div className="space-y-2.5">
+          {renderIntegrationSelector('mqtt_in', 'MQTT Subscribe')}
+          <div>
+            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+              Broker URL Override
+            </label>
+            <input
+              type="text"
+              value={String(config.brokerUrl ?? 'mqtts://broker.internal.acme:8883')}
+              onChange={(e) => setCfg({ brokerUrl: e.target.value })}
+              placeholder="Blank uses profile Broker URL"
+              className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+              Subscribe Topic Pattern (supports + and # wildcards)
+            </label>
+            <input
+              type="text"
+              value={String(config.topicPattern ?? `${flow.collectionId}/+/ingest`)}
+              onChange={(e) => setCfg({ topicPattern: e.target.value })}
+              placeholder="devices/+/telemetry or orders/#"
+              className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">QoS</label>
+              <select
+                value={Number(config.qos ?? 1)}
+                onChange={(e) => setCfg({ qos: Number(e.target.value) })}
+                className="w-full px-2 py-1.5 text-xs font-mono border border-slate-300 rounded bg-white"
+              >
+                <option value={0}>0 (At most once)</option>
+                <option value={1}>1 (At least once)</option>
+                <option value={2}>2 (Exactly once)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                Payload Format
+              </label>
+              <select
+                value={String(config.payloadFormat ?? 'json')}
+                onChange={(e) => setCfg({ payloadFormat: e.target.value })}
+                className="w-full px-2 py-1.5 text-xs font-mono border border-slate-300 rounded bg-white"
+              >
+                <option value="json">JSON Object</option>
+                <option value="text">Raw Text</option>
+              </select>
+            </div>
+          </div>
+          <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={config.autoIngest !== false}
+              onChange={(e) => setCfg({ autoIngest: e.target.checked })}
+              className="rounded border-slate-300"
+            />
+            <span>Auto-upsert pushed MQTT JSON into {flow.collectionId}</span>
+          </label>
+        </div>
+      )}
+
+      {node.type === 'catch_error' && (() => {
+        const catchScope = config.scope === 'selected' ? 'selected' : 'all';
+        const targetNodeIds = Array.isArray(config.targetNodeIds)
+          ? config.targetNodeIds.map((x) => String(x))
+          : [];
+        const catchableNodes = flow.nodes.filter(
+          (n) => n.id !== node.id && n.type !== 'catch_error'
+        );
+        return (
+          <div className="space-y-2.5">
+            <div>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                Exception Scope
+              </label>
+              <select
+                value={catchScope}
+                onChange={(e) => setCfg({ scope: e.target.value })}
+                className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
+              >
+                <option value="all">Catch all exceptions in this flow (Global)</option>
+                <option value="selected">Catch errors from selected nodes only</option>
+              </select>
+            </div>
+
+            {catchScope === 'selected' && (
+              <div className="p-2.5 rounded-md border border-slate-200 bg-slate-50 space-y-1.5 max-h-40 overflow-y-auto">
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                  Watch Nodes
+                </div>
+                {catchableNodes.map((cn) => {
+                  const checked = targetNodeIds.includes(cn.id);
+                  return (
+                    <label
+                      key={cn.id}
+                      className="flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          const nextIds = e.target.checked
+                            ? [...targetNodeIds, cn.id]
+                            : targetNodeIds.filter((id) => id !== cn.id);
+                          setCfg({ targetNodeIds: nextIds });
+                        }}
+                        className="rounded border-slate-300"
+                      />
+                      <span className="truncate">{cn.label}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="p-2.5 rounded-md bg-rose-50/70 border border-rose-200 text-[11px] text-rose-900 space-y-1">
+              <div className="font-semibold">Error Context Injected on Exception:</div>
+              <div className="font-mono text-[10px] text-rose-800 space-y-0.5">
+                <div>msg.error.message · msg.error.statusCode</div>
+                <div>msg.error.source.name · msg.statusCode</div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {node.type === 'function' && (
         <LightScriptEditor
@@ -4640,6 +5501,7 @@ const SCRIPT_KEYWORDS = new Set([
   'if',
   'else',
   'return',
+  'throw',
   'true',
   'false',
   'null',
@@ -4880,6 +5742,10 @@ const LightScriptEditor: React.FC<{
           {
             label: 'addDays(+3)',
             code: `msg.payload.follow_up_at = addDays(now(), 3);`,
+          },
+          {
+            label: 'throw Error()',
+            code: `if (!msg.payload.po_number) throw new Error('PO number is required');`,
           },
         ].map((snip) => (
           <button

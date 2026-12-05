@@ -171,6 +171,10 @@ export interface DecisionTableSchema {
 
 export type FlowNodeType =
   | 'trigger'
+  | 'http_request'
+  | 'http_response'
+  | 'mqtt_in'
+  | 'catch_error'
   | 'rule_eval'
   | 'condition'
   | 'function'
@@ -260,6 +264,30 @@ export interface NodeRedMessage {
   _msgid: string;
   topic: string;
   payload: unknown;
+  headers?: Record<string, string>;
+  query?: Record<string, unknown>;
+  params?: Record<string, string>;
+  statusCode?: number;
+  error?: {
+    message: string;
+    statusCode?: number;
+    source?: {
+      id: string;
+      type: string;
+      name: string;
+    };
+    timestamp?: string;
+    nodeTransactionId?: string;
+  };
+  httpMeta?: {
+    method?: string;
+    path?: string;
+    receivedAt?: string;
+    authenticatedAs?: string;
+    headers?: Record<string, string>;
+    query?: Record<string, unknown>;
+    params?: Record<string, string>;
+  };
   meta?: {
     collectionId?: string;
     recordId?: string;
@@ -374,6 +402,19 @@ export interface FlowRunLog {
   startedAt: string;
   completedAt: string;
   steps: StepExecutionLog[];
+  httpResponse?: {
+    statusCode: number;
+    headers: Record<string, string>;
+    body: unknown;
+    path?: string;
+    method?: string;
+  };
+  caughtException?: {
+    nodeId: string;
+    nodeLabel: string;
+    message: string;
+    statusCode?: number;
+  };
 }
 
 export type RoleId = string;
@@ -457,7 +498,13 @@ export interface ScopedACLRule {
 
 export type RoleACLMap = Record<string, Record<string, CollectionACL>>;
 
-export type IntegrationKind = 'telegram' | 'email' | 'webhook' | 'mqtt_out' | 'notification';
+export type IntegrationKind =
+  | 'telegram'
+  | 'email'
+  | 'webhook'
+  | 'mqtt_out'
+  | 'mqtt_in'
+  | 'notification';
 
 export interface EncryptedSecretEnvelope {
   alg: 'AES-GCM-256';
@@ -503,3 +550,44 @@ export interface CoreGridWorkspace {
   integrationConfigs?: IntegrationConfig[];
   acl: RoleACLMap;
 }
+
+export type CommitType = 'init' | 'manual' | 'autocommit' | 'rollback' | 'import';
+
+export interface CommitDiffItem {
+  section:
+    | 'Workspace'
+    | 'Collections'
+    | 'Pages'
+    | 'Rules'
+    | 'Flows'
+    | 'Roles'
+    | 'Org Groups'
+    | 'Jabatan'
+    | 'Members'
+    | 'ACL'
+    | 'Integrations'
+    | 'Records';
+  action: 'added' | 'modified' | 'removed';
+  target: string;
+  detail: string;
+}
+
+export interface WorkspaceCommit {
+  id: string;
+  parentId: string | null;
+  message: string;
+  author: string;
+  timestamp: string;
+  type: CommitType;
+  changeCount: number;
+  diffSummary: CommitDiffItem[];
+  snapshot: CoreGridWorkspace;
+}
+
+export interface VersioningSettings {
+  autoCommitEnabled: boolean;
+  promptAfterChanges: number;
+  autoCommitAfterChanges: number;
+  autoCommitIdleSeconds: number;
+}
+

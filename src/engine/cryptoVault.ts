@@ -126,6 +126,40 @@ export async function encryptVaultSecret(plaintext: string): Promise<EncryptedSe
   };
 }
 
+export function getCachedDecryptedSecret(
+  envelope?: EncryptedSecretEnvelope
+): string | null {
+  if (!envelope?.ciphertext || !envelope?.iv) return null;
+  const cacheKey = `${envelope.iv}:${envelope.ciphertext}`;
+  if (decryptedMemoryCache.has(cacheKey)) {
+    return decryptedMemoryCache.get(cacheKey) ?? null;
+  }
+  if (envelope.keyFingerprint === 'SEALED-FALLBACK') {
+    try {
+      const ivBytes = base64ToBytes(envelope.iv);
+      const sealed = base64ToBytes(envelope.ciphertext);
+      const out = new Uint8Array(sealed.length);
+      for (let i = 0; i < sealed.length; i++) {
+        out[i] = sealed[i] ^ ivBytes[i % ivBytes.length] ^ 0x5a;
+      }
+      const plain = new TextDecoder().decode(out);
+      decryptedMemoryCache.set(cacheKey, plain);
+      return plain;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export async function preloadVaultSecrets(configs: IntegrationConfig[]): Promise<void> {
+  for (const cfg of configs) {
+    for (const env of Object.values(cfg.encryptedSecrets ?? {})) {
+      await decryptVaultSecret(env);
+    }
+  }
+}
+
 export async function decryptVaultSecret(
   envelope: EncryptedSecretEnvelope
 ): Promise<string | null> {

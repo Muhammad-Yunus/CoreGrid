@@ -2,14 +2,17 @@ import {
   CollectionSchema,
   CoreGridWorkspace,
   DebugMessageEntry,
+  EncryptedSecretEnvelope,
   FlowBranchLabel,
   FlowControlAction,
   FlowNode,
   FlowSchema,
+  IntegrationConfig,
   NodeRedMessage,
   RoleId,
   SwitchCaseRule,
 } from '../types/coregrid';
+import { getCachedDecryptedSecret } from './cryptoVault';
 
 export interface ScriptLintDiagnostic {
   line: number;
@@ -236,12 +239,12 @@ export function lintNodeRedScript(script: string): ScriptLintDiagnostic[] {
     });
   }
 
-  if (script.trim().length > 0 && !/\breturn\b/.test(script)) {
+  if (script.trim().length > 0 && !/\b(?:return|throw)\b/.test(script)) {
     diagnostics.push({
       line: lines.length,
       severity: 'warning',
       rule: 'nodered/missing-return',
-      message: 'Node-RED Function should explicitly end with "return msg;" (or "return null;" to halt).',
+      message: 'Node-RED Function should explicitly end with "return msg;" (or "return null;" / "throw new Error(...)").',
     });
   }
 
@@ -255,14 +258,17 @@ export function validateFlowIntegrity(
   const issues: FlowValidationIssue[] = [];
   const nodeMap = new Map<string, FlowNode>(flow.nodes.map((n) => [n.id, n]));
 
-  // 1. Must have a Trigger / Input node
-  const triggers = flow.nodes.filter((n) => n.type === 'trigger');
-  if (triggers.length === 0) {
+  // 1. Must have a Trigger / Input entry node (trigger, http_request, or mqtt_in)
+  const entryNodes = flow.nodes.filter(
+    (n) => n.type === 'trigger' || n.type === 'http_request' || n.type === 'mqtt_in'
+  );
+  if (entryNodes.length === 0) {
     issues.push({
       id: `val_no_trigger_${flow.id}`,
       severity: 'error',
       code: 'NO_TRIGGER',
-      message: 'Flow has no Trigger / Input node. Execution entry point is undefined.',
+      message:
+        'Flow has no entry node (Trigger, HTTP Request, or MQTT Subscribe). Execution entry point is undefined.',
     });
   }
 
@@ -338,11 +344,13 @@ export function validateFlowIntegrity(
     });
   }
 
-  // 4. Reachability / Orphan nodes
-  if (triggers.length > 0) {
+  // 4. Reachability / Orphan nodes (entry nodes + catch_error exception roots)
+  const catchNodes = flow.nodes.filter((n) => n.type === 'catch_error');
+  const reachRoots = [...entryNodes, ...catchNodes];
+  if (reachRoots.length > 0) {
     const reachable = new Set<string>();
-    const queue = triggers.map((t) => t.id);
-    triggers.forEach((t) => reachable.add(t.id));
+    const queue = reachRoots.map((t) => t.id);
+    reachRoots.forEach((t) => reachable.add(t.id));
     while (queue.length > 0) {
       const curr = queue.shift()!;
       flow.edges
@@ -361,7 +369,7 @@ export function validateFlowIntegrity(
           severity: 'warning',
           code: 'ORPHAN_NODE',
           nodeId: n.id,
-          message: `Node "${n.label}" is unreachable from any trigger.`,
+          message: `Node "${n.label}" is unreachable from any entry or catch node.`,
         });
       }
     });
@@ -668,6 +676,211 @@ export function validateFlowIntegrity(
           code: 'INVALID_CONFIG',
           nodeId: n.id,
           message: `Email node "${n.label}" has no recipient ("To") configured.`,
+        });
+      }
+    }
+
+    if (n.type === 'http_request') {
+      const boundCol = workspace.collections.find((c) => c.id === flow.collectionId);
+      const pathStr = String(n.config.path ?? '').trim();
+      if (!pathStr || !pathStr.startsWith('/')) {
+        issues.push({
+          id: `val_httpreq_path_${n.id}`,
+          severity: 'error',
+          code: 'INVALID_CONFIG',
+          nodeId: n.id,
+          message: `HTTP Request "${n.label}" endpoint path must start with "/" (e.g. /api/v1/ingest).`,
+        });
+      }
+
+      const cfgId = String(n.config.integrationConfigId ?? '').trim();
+      const boundCfg = cfgId
+        ? (workspace.integrationConfigs ?? []).find((c) => c.id === cfgId && c.kind === 'webhook')
+        : undefined;
+      if (cfgId && !boundCfg) {
+        issues.push({
+          id: `val_httpreq_cfg_${n.id}`,
+          severity: 'error',
+          code: 'INVALID_CONFIG',
+          nodeId: n.id,
+          message: `HTTP Request "${n.label}" references missing HTTP Integration profile "${cfgId}".`,
+        });
+      }
+
+      const scheme = normalizeAuthScheme(
+        boundCfg && n.config.authType === 'inherit'
+          ? String(boundCfg.settings?.authType ?? 'none')
+          : String(n.config.authType ?? (boundCfg ? boundCfg.settings?.authType : 'none'))
+      );
+      if (scheme !== 'none') {
+        const hasSecret =
+          Boolean(boundCfg?.encryptedSecrets?.authSecret) ||
+          Boolean(n.config.authSecretEnv);
+        if (!hasSecret) {
+          issues.push({
+            id: `val_httpreq_secret_${n.id}`,
+            severity: 'warning',
+            code: 'INVALID_CONFIG',
+            nodeId: n.id,
+            message: `HTTP Request "${n.label}" requires ${scheme.toUpperCase()} auth, but no encrypted secret is saved yet.`,
+          });
+        }
+      }
+
+      const schemaRaw = String(n.config.requestSchemaJson ?? '').trim();
+      if (schemaRaw) {
+        try {
+          const parsed = JSON.parse(schemaRaw);
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            issues.push({
+              id: `val_httpreq_schema_${n.id}`,
+              severity: 'error',
+              code: 'SCRIPT_SYNTAX',
+              nodeId: n.id,
+              message: `HTTP Request "${n.label}" JSON Schema must be a JSON object.`,
+            });
+          }
+        } catch {
+          issues.push({
+            id: `val_httpreq_schema_${n.id}`,
+            severity: 'error',
+            code: 'SCRIPT_SYNTAX',
+            nodeId: n.id,
+            message: `HTTP Request "${n.label}" contains invalid Request JSON Schema syntax.`,
+          });
+        }
+      }
+
+      const valExpr = String(n.config.validationExpression ?? '').trim();
+      if (valExpr) {
+        const exprCheck = validateConditionExpression(valExpr, boundCol);
+        if (!exprCheck.valid) {
+          issues.push({
+            id: `val_httpreq_expr_${n.id}`,
+            severity: 'error',
+            code: exprCheck.code ?? 'INVALID_CONFIG',
+            nodeId: n.id,
+            message: `HTTP Request "${n.label}" Validation Expression: ${exprCheck.error}`,
+          });
+        }
+      }
+    }
+
+    if (n.type === 'http_response') {
+      const codeRaw = String(n.config.statusCode ?? '200').trim();
+      if (!codeRaw.includes('{{')) {
+        const codeNum = Number(codeRaw);
+        if (!Number.isInteger(codeNum) || codeNum < 100 || codeNum > 599) {
+          issues.push({
+            id: `val_httpres_code_${n.id}`,
+            severity: 'error',
+            code: 'INVALID_CONFIG',
+            nodeId: n.id,
+            message: `HTTP Response "${n.label}" status code must be an integer between 100 and 599.`,
+          });
+        }
+      }
+      const headersRaw = String(n.config.headersJson ?? '').trim();
+      if (headersRaw) {
+        try {
+          const sanitized = headersRaw.replace(/\{\{[^}]+\}\}/g, 'tpl');
+          const parsed = JSON.parse(sanitized);
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            issues.push({
+              id: `val_httpres_hdr_${n.id}`,
+              severity: 'error',
+              code: 'SCRIPT_SYNTAX',
+              nodeId: n.id,
+              message: `HTTP Response "${n.label}" headers must be a JSON object.`,
+            });
+          }
+        } catch {
+          issues.push({
+            id: `val_httpres_hdr_${n.id}`,
+            severity: 'error',
+            code: 'SCRIPT_SYNTAX',
+            nodeId: n.id,
+            message: `HTTP Response "${n.label}" Headers JSON has invalid syntax.`,
+          });
+        }
+      }
+      if (n.config.bodyMode === 'json') {
+        const bodyRaw = String(n.config.bodyTemplate ?? '').trim();
+        if (bodyRaw) {
+          try {
+            const sanitized = bodyRaw
+              .replace(/"\{\{[^}]+\}\}"/g, '"__tpl__"')
+              .replace(/\{\{[^}]+\}\}/g, '"__tpl__"');
+            JSON.parse(sanitized);
+          } catch {
+            issues.push({
+              id: `val_httpres_body_${n.id}`,
+              severity: 'error',
+              code: 'SCRIPT_SYNTAX',
+              nodeId: n.id,
+              message: `HTTP Response "${n.label}" JSON Body template has invalid JSON syntax.`,
+            });
+          }
+        }
+      }
+    }
+
+    if (n.type === 'mqtt_in') {
+      const topicPattern = String(n.config.topicPattern ?? '').trim();
+      if (!topicPattern) {
+        issues.push({
+          id: `val_mqtt_in_topic_${n.id}`,
+          severity: 'error',
+          code: 'INVALID_CONFIG',
+          nodeId: n.id,
+          message: `MQTT Subscribe "${n.label}" must specify a topic pattern (e.g. devices/+/telemetry).`,
+        });
+      }
+      const cfgId = String(n.config.integrationConfigId ?? '').trim();
+      const boundCfg = cfgId
+        ? (workspace.integrationConfigs ?? []).find(
+            (c) => c.id === cfgId && (c.kind === 'mqtt_in' || c.kind === 'mqtt_out')
+          )
+        : undefined;
+      if (cfgId && !boundCfg) {
+        issues.push({
+          id: `val_mqtt_in_cfg_${n.id}`,
+          severity: 'error',
+          code: 'INVALID_CONFIG',
+          nodeId: n.id,
+          message: `MQTT Subscribe "${n.label}" references missing MQTT profile "${cfgId}".`,
+        });
+      } else if (boundCfg && !boundCfg.enabled) {
+        issues.push({
+          id: `val_mqtt_in_dis_${n.id}`,
+          severity: 'warning',
+          code: 'INVALID_CONFIG',
+          nodeId: n.id,
+          message: `MQTT Subscribe "${n.label}" is bound to disabled profile "${boundCfg.name}".`,
+        });
+      }
+    }
+
+    if (n.type === 'catch_error') {
+      if (n.config.scope === 'selected') {
+        const targets = Array.isArray(n.config.targetNodeIds) ? n.config.targetNodeIds : [];
+        if (targets.length === 0) {
+          issues.push({
+            id: `val_catch_sel_${n.id}`,
+            severity: 'warning',
+            code: 'INVALID_CONFIG',
+            nodeId: n.id,
+            message: `Catch Error "${n.label}" is set to "Selected nodes" but has no target nodes checked.`,
+          });
+        }
+      }
+      if (outgoing.length === 0) {
+        issues.push({
+          id: `val_catch_wire_${n.id}`,
+          severity: 'warning',
+          code: 'MISSING_BRANCH',
+          nodeId: n.id,
+          message: `Catch Error "${n.label}" has no downstream recovery/logging node wired.`,
         });
       }
     }
@@ -1280,10 +1493,24 @@ function parseScriptStatements(code: string): string[] {
 function executeScriptBlock(
   statements: string[],
   scope: ScriptRuntimeScope
-): { returned: boolean; returnValue: NodeRedMessage | null } {
+): { returned: boolean; returnValue: NodeRedMessage | null; thrownError?: string } {
   for (const rawStmt of statements) {
     const stmt = rawStmt.trim();
     if (!stmt) continue;
+
+    // throw ...
+    if (stmt.startsWith('throw ')) {
+      const throwExpr = stmt.slice(6).trim();
+      const errMatch = throwExpr.match(/^new\s+Error\s*\(([\s\S]*)\)$/);
+      const evaluated = errMatch
+        ? evalScriptExpr(errMatch[1], scope)
+        : evalScriptExpr(throwExpr, scope);
+      return {
+        returned: true,
+        returnValue: null,
+        thrownError: String(evaluated ?? 'Unhandled exception thrown in Function script'),
+      };
+    }
 
     // return ...
     if (stmt.startsWith('return ')) {
@@ -1308,7 +1535,7 @@ function executeScriptBlock(
       const branchCode = condPassed ? ifMatch[2] : ifMatch[3];
       if (branchCode) {
         const res = executeScriptBlock(parseScriptStatements(branchCode), scope);
-        if (res.returned) return res;
+        if (res.returned || res.thrownError) return res;
       }
       continue;
     }
@@ -1390,6 +1617,15 @@ export function runNodeRedFunctionScript(
   };
 
   const result = executeScriptBlock(parseScriptStatements(script), scope);
+  if (result.thrownError) {
+    return {
+      halted: true,
+      outputMsg: scope.msg,
+      logs: [...scope.logs, { level: 'error', data: result.thrownError }],
+      flowControlCommands: scope.flowControlCommands,
+      error: result.thrownError,
+    };
+  }
   if (result.returned && result.returnValue === null) {
     return {
       halted: true,
@@ -2139,4 +2375,487 @@ export function evalDateTimeExpression(
     formatted: finalDate.toLocaleString(),
     deltaMs,
   };
+}
+
+// ============================================================================
+// MQTT Topic Wildcard Matching (+ and #)
+// ============================================================================
+
+export function matchMqttTopic(pattern: string, topic: string): boolean {
+  const p = pattern.trim();
+  const t = topic.trim();
+  if (!p) return true;
+  if (p === '#' || p === t) return true;
+
+  const pSegs = p.split('/');
+  const tSegs = t.split('/');
+
+  for (let i = 0; i < pSegs.length; i++) {
+    const seg = pSegs[i];
+    if (seg === '#') return true;
+    if (i >= tSegs.length) return false;
+    if (seg === '+') continue;
+    if (seg !== tSegs[i]) return false;
+  }
+  return pSegs.length === tSegs.length;
+}
+
+// ============================================================================
+// Inbound HTTP Request Auth & Validation Helpers
+// ============================================================================
+
+export function normalizeAuthScheme(raw: string): 'none' | 'bearer' | 'basic' | 'api_key' {
+  const s = raw.trim().toLowerCase();
+  if (!s || s === 'none' || s === 'public') return 'none';
+  if (s.includes('bearer')) return 'bearer';
+  if (s.includes('basic')) return 'basic';
+  if (s.includes('api')) return 'api_key';
+  return 'none';
+}
+
+function getHeaderCaseInsensitive(
+  headers: Record<string, string> | undefined,
+  headerName: string
+): string | undefined {
+  if (!headers) return undefined;
+  const target = headerName.trim().toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.trim().toLowerCase() === target) return String(v);
+  }
+  return undefined;
+}
+
+function constantTimeStringMatch(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+export function verifyHttpRequestAuth(
+  node: FlowNode,
+  msg: NodeRedMessage,
+  workspace: CoreGridWorkspace
+): {
+  ok: boolean;
+  statusCode: number;
+  scheme: string;
+  identity?: string;
+  vaultProfileName?: string;
+  error?: string;
+} {
+  const cfgId = String(node.config.integrationConfigId ?? '').trim();
+  const boundCfg: IntegrationConfig | undefined = cfgId
+    ? (workspace.integrationConfigs ?? []).find((c) => c.id === cfgId && c.kind === 'webhook')
+    : undefined;
+
+  if (cfgId && !boundCfg) {
+    return {
+      ok: false,
+      statusCode: 500,
+      scheme: 'vault_error',
+      error: `Linked HTTP Integration profile "${cfgId}" not found in Configuration Vault.`,
+    };
+  }
+  if (boundCfg && !boundCfg.enabled) {
+    return {
+      ok: false,
+      statusCode: 503,
+      scheme: 'vault_disabled',
+      vaultProfileName: boundCfg.name,
+      error: `Linked HTTP Integration profile "${boundCfg.name}" is disabled.`,
+    };
+  }
+
+  const useVaultAuth = Boolean(boundCfg) && (node.config.authType === 'inherit' || !node.config.authType);
+  const rawScheme = useVaultAuth
+    ? String(boundCfg?.settings?.authType ?? 'none')
+    : String(node.config.authType ?? 'none');
+  const scheme = normalizeAuthScheme(rawScheme);
+
+  if (scheme === 'none') {
+    return { ok: true, statusCode: 200, scheme: 'none', vaultProfileName: boundCfg?.name };
+  }
+
+  const headerName =
+    String(
+      (useVaultAuth ? boundCfg?.settings?.authHeaderName : node.config.authHeaderName) ||
+        (scheme === 'api_key' ? 'X-API-Key' : 'Authorization')
+    ).trim();
+
+  const secretEnv =
+    (node.config.authSecretEnv as EncryptedSecretEnvelope | undefined) ??
+    boundCfg?.encryptedSecrets?.authSecret;
+
+  if (!secretEnv) {
+    return {
+      ok: false,
+      statusCode: 401,
+      scheme,
+      vaultProfileName: boundCfg?.name,
+      error: `Authentication (${scheme}) is enabled but no encrypted secret has been saved in Configuration Vault or node settings.`,
+    };
+  }
+
+  const expectedSecret = getCachedDecryptedSecret(secretEnv);
+  if (!expectedSecret) {
+    return {
+      ok: false,
+      statusCode: 401,
+      scheme,
+      vaultProfileName: boundCfg?.name,
+      error:
+        secretEnv.keyFingerprint === 'SEALED-DEMO'
+          ? 'Profile holds a demo placeholder envelope. Rotate/save a secret in Configuration Vault or node Auth Settings first.'
+          : 'Encrypted auth secret is not unlocked in current browser vault session.',
+    };
+  }
+
+  const headerVal = getHeaderCaseInsensitive(msg.headers, headerName);
+  if (!headerVal || !headerVal.trim()) {
+    return {
+      ok: false,
+      statusCode: 401,
+      scheme,
+      vaultProfileName: boundCfg?.name,
+      error: `Missing required authentication header "${headerName}".`,
+    };
+  }
+
+  if (scheme === 'bearer') {
+    const match = headerVal.trim().match(/^Bearer\s+(.+)$/i);
+    if (!match) {
+      return {
+        ok: false,
+        statusCode: 401,
+        scheme,
+        vaultProfileName: boundCfg?.name,
+        error: `Invalid Authorization scheme; expected "Bearer <token>".`,
+      };
+    }
+    if (!constantTimeStringMatch(match[1].trim(), expectedSecret)) {
+      return {
+        ok: false,
+        statusCode: 401,
+        scheme,
+        vaultProfileName: boundCfg?.name,
+        error: 'Invalid Bearer token.',
+      };
+    }
+    return { ok: true, statusCode: 200, scheme: 'bearer', identity: 'bearer_client', vaultProfileName: boundCfg?.name };
+  }
+
+  if (scheme === 'basic') {
+    const match = headerVal.trim().match(/^Basic\s+(.+)$/i);
+    if (!match) {
+      return {
+        ok: false,
+        statusCode: 401,
+        scheme,
+        vaultProfileName: boundCfg?.name,
+        error: `Invalid Authorization scheme; expected "Basic <base64(user:pass)>".`,
+      };
+    }
+    let decoded = '';
+    try {
+      decoded = atob(match[1].trim());
+    } catch {
+      return {
+        ok: false,
+        statusCode: 401,
+        scheme,
+        vaultProfileName: boundCfg?.name,
+        error: 'Malformed Base64 credentials in Basic Auth header.',
+      };
+    }
+    const colonIdx = decoded.indexOf(':');
+    if (colonIdx === -1) {
+      return {
+        ok: false,
+        statusCode: 401,
+        scheme,
+        vaultProfileName: boundCfg?.name,
+        error: 'Invalid Basic Auth credential format (expected username:password).',
+      };
+    }
+    const incomingUser = decoded.slice(0, colonIdx);
+    const incomingPass = decoded.slice(colonIdx + 1);
+    const expectedUser = String(
+      (useVaultAuth ? boundCfg?.settings?.authUsername : node.config.authUsername) ?? ''
+    ).trim();
+    if (
+      (expectedUser && !constantTimeStringMatch(incomingUser, expectedUser)) ||
+      !constantTimeStringMatch(incomingPass, expectedSecret)
+    ) {
+      return {
+        ok: false,
+        statusCode: 401,
+        scheme,
+        vaultProfileName: boundCfg?.name,
+        error: 'Invalid Basic Auth username or password.',
+      };
+    }
+    return {
+      ok: true,
+      statusCode: 200,
+      scheme: 'basic',
+      identity: incomingUser,
+      vaultProfileName: boundCfg?.name,
+    };
+  }
+
+  // api_key
+  if (!constantTimeStringMatch(headerVal.trim(), expectedSecret)) {
+    return {
+      ok: false,
+      statusCode: 401,
+      scheme,
+      vaultProfileName: boundCfg?.name,
+      error: `Invalid API Key in header "${headerName}".`,
+    };
+  }
+  return { ok: true, statusCode: 200, scheme: 'api_key', identity: headerName, vaultProfileName: boundCfg?.name };
+}
+
+export function validateHttpRequestInput(
+  node: FlowNode,
+  msg: NodeRedMessage,
+  boundCollection?: CollectionSchema
+): { ok: boolean; statusCode: number; errors: string[]; checksApplied: string[] } {
+  const errors: string[] = [];
+  const checksApplied: string[] = [];
+  const payloadObj =
+    msg.payload && typeof msg.payload === 'object' && !Array.isArray(msg.payload)
+      ? (msg.payload as Record<string, unknown>)
+      : {};
+
+  // 0. Method check if caller supplied msg.httpMeta.method
+  const expectedMethod = String(node.config.method ?? 'POST').toUpperCase();
+  const actualMethod = String(msg.httpMeta?.method ?? expectedMethod).toUpperCase();
+  if (actualMethod !== expectedMethod) {
+    errors.push(`Method ${actualMethod} not allowed on endpoint expecting ${expectedMethod}.`);
+    return { ok: false, statusCode: 405, errors, checksApplied: ['method'] };
+  }
+
+  // 1. Required fields completeness check
+  const reqRaw = node.config.requiredFields;
+  const requiredList = Array.isArray(reqRaw)
+    ? reqRaw.map((x) => String(x).trim()).filter(Boolean)
+    : typeof reqRaw === 'string'
+    ? reqRaw
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean)
+    : [];
+  if (requiredList.length > 0) {
+    checksApplied.push('requiredFields');
+    for (const reqField of requiredList) {
+      const val = reqField.includes('.')
+        ? getMsgPathValue(msg, reqField.startsWith('msg.') ? reqField : `payload.${reqField}`)
+        : payloadObj[reqField];
+      const empty =
+        val === undefined ||
+        val === null ||
+        (typeof val === 'string' && val.trim() === '');
+      if (empty) {
+        errors.push(`Missing required field "${reqField}".`);
+      }
+    }
+  }
+
+  // 2. Bound Collection Schema validation
+  if (node.config.validateCollectionSchema && boundCollection) {
+    checksApplied.push('collectionSchema');
+    for (const field of boundCollection.fields) {
+      const val = payloadObj[field.name];
+      const isEmpty =
+        val === undefined ||
+        val === null ||
+        (typeof val === 'string' && val.trim() === '');
+      if (field.required && field.type !== 'boolean' && isEmpty && expectedMethod !== 'GET') {
+        errors.push(`Schema field "${field.name}" is required.`);
+        continue;
+      }
+      if (isEmpty) continue;
+      if (field.type === 'number' || field.type === 'currency') {
+        const n = Number(val);
+        if (Number.isNaN(n)) errors.push(`Field "${field.name}" must be numeric.`);
+        else {
+          if (field.min !== undefined && n < field.min) errors.push(`Field "${field.name}" must be >= ${field.min}.`);
+          if (field.max !== undefined && n > field.max) errors.push(`Field "${field.name}" must be <= ${field.max}.`);
+        }
+      } else if (field.type === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(val).trim())) {
+        errors.push(`Field "${field.name}" must be a valid email.`);
+      } else if (field.type === 'enum' && field.options?.length && !field.options.includes(String(val))) {
+        errors.push(`Field "${field.name}" must be one of: ${field.options.join(', ')}.`);
+      }
+    }
+  }
+
+  // 3. Request JSON Schema check
+  const schemaText = String(node.config.requestSchemaJson ?? '').trim();
+  if (schemaText) {
+    checksApplied.push('jsonSchema');
+    try {
+      const schema = JSON.parse(schemaText) as {
+        required?: unknown;
+        properties?: Record<
+          string,
+          {
+            type?: string;
+            minLength?: number;
+            maxLength?: number;
+            minimum?: number;
+            maximum?: number;
+            enum?: unknown[];
+          }
+        >;
+      };
+      if (Array.isArray(schema.required)) {
+        for (const reqKey of schema.required) {
+          const k = String(reqKey);
+          const val = payloadObj[k];
+          if (val === undefined || val === null || (typeof val === 'string' && val.trim() === '')) {
+            errors.push(`Schema required property "${k}" is missing.`);
+          }
+        }
+      }
+      if (schema.properties && typeof schema.properties === 'object') {
+        for (const [propKey, rules] of Object.entries(schema.properties)) {
+          const val = payloadObj[propKey];
+          if (val === undefined || val === null) continue;
+          if (rules.type === 'number' || rules.type === 'integer') {
+            const num = typeof val === 'number' ? val : Number(val);
+            if (typeof val === 'boolean' || Number.isNaN(num)) {
+              errors.push(`Property "${propKey}" must be a ${rules.type}.`);
+            } else {
+              if (rules.type === 'integer' && !Number.isInteger(num)) {
+                errors.push(`Property "${propKey}" must be an integer.`);
+              }
+              if (rules.minimum !== undefined && num < rules.minimum) {
+                errors.push(`Property "${propKey}" must be >= ${rules.minimum}.`);
+              }
+              if (rules.maximum !== undefined && num > rules.maximum) {
+                errors.push(`Property "${propKey}" must be <= ${rules.maximum}.`);
+              }
+            }
+          } else if (rules.type === 'string') {
+            if (typeof val !== 'string') {
+              errors.push(`Property "${propKey}" must be a string.`);
+            } else {
+              if (rules.minLength !== undefined && val.length < rules.minLength) {
+                errors.push(`Property "${propKey}" length must be >= ${rules.minLength}.`);
+              }
+              if (rules.maxLength !== undefined && val.length > rules.maxLength) {
+                errors.push(`Property "${propKey}" length must be <= ${rules.maxLength}.`);
+              }
+            }
+          } else if (rules.type === 'boolean' && typeof val !== 'boolean') {
+            errors.push(`Property "${propKey}" must be a boolean.`);
+          } else if (rules.type === 'array' && !Array.isArray(val)) {
+            errors.push(`Property "${propKey}" must be an array.`);
+          }
+          if (Array.isArray(rules.enum) && !rules.enum.includes(val)) {
+            errors.push(`Property "${propKey}" must be one of [${rules.enum.join(', ')}].`);
+          }
+        }
+      }
+    } catch {
+      errors.push('Invalid Request JSON Schema configured on HTTP Request node.');
+    }
+  }
+
+  // 4. Expression-based validation
+  const valExpr = String(node.config.validationExpression ?? '').trim();
+  if (valExpr) {
+    checksApplied.push('expression');
+    const exprRes = evalConditionExpression(valExpr, msg, boundCollection);
+    if (!exprRes.ok) {
+      errors.push(`Validation expression error: ${exprRes.error}`);
+    } else if (!exprRes.value) {
+      errors.push(
+        String(node.config.validationErrorMessage ?? '').trim() ||
+          `Payload failed validation rule: ${valExpr}`
+      );
+    }
+  }
+
+  return {
+    ok: errors.length === 0,
+    statusCode: errors.length === 0 ? 200 : 422,
+    errors,
+    checksApplied,
+  };
+}
+
+export function resolveHttpResponseOutput(
+  node: FlowNode,
+  msg: NodeRedMessage
+): {
+  ok: boolean;
+  statusCode: number;
+  headers: Record<string, string>;
+  body: unknown;
+  error?: string;
+} {
+  const rawStatus = String(node.config.statusCode ?? '').trim();
+  const interpolatedStatus = rawStatus
+    ? interpolateNodeRedTemplate(rawStatus, msg)
+    : String(msg.statusCode ?? 200);
+  const parsedStatus = Number(interpolatedStatus);
+  const statusCode =
+    Number.isInteger(parsedStatus) && parsedStatus >= 100 && parsedStatus <= 599
+      ? parsedStatus
+      : msg.error?.statusCode ?? 200;
+
+  let headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headersRaw = String(node.config.headersJson ?? '').trim();
+  if (headersRaw) {
+    try {
+      const parsed = JSON.parse(headersRaw) as Record<string, unknown>;
+      const resolvedHeaders: Record<string, string> = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        resolvedHeaders[k] = interpolateNodeRedTemplate(String(v ?? ''), msg);
+      }
+      headers = resolvedHeaders;
+    } catch {
+      return {
+        ok: false,
+        statusCode: 500,
+        headers,
+        body: { error: 'Invalid Headers JSON configured on HTTP Response node.' },
+        error: 'Invalid Headers JSON configured on HTTP Response node.',
+      };
+    }
+  }
+
+  const bodyMode = String(node.config.bodyMode ?? 'msg_payload');
+  if (bodyMode === 'msg_payload') {
+    const body =
+      msg.error && statusCode >= 400
+        ? {
+            ok: false,
+            statusCode,
+            error: msg.error.message,
+            source: msg.error.source,
+            payload: msg.payload,
+          }
+        : msg.payload;
+    return { ok: true, statusCode, headers, body };
+  }
+
+  const template = String(node.config.bodyTemplate ?? '');
+  const rendered = interpolateNodeRedTemplate(template, msg);
+  if (bodyMode === 'json') {
+    try {
+      const parsedBody = rendered.trim() ? JSON.parse(rendered) : {};
+      return { ok: true, statusCode, headers, body: parsedBody };
+    } catch {
+      // Fallback: return rendered text if an interpolated value wasn't valid JSON literal
+      return { ok: true, statusCode, headers, body: rendered };
+    }
+  }
+  return { ok: true, statusCode, headers, body: rendered };
 }
