@@ -65,6 +65,7 @@ import {
   WIDGET_CATALOG,
   WIDGET_CATEGORY_META,
 } from './widgetCatalog';
+import { getWidgetIcon, WIDGET_CATEGORY_ICON_BADGE } from './widgetIcons';
 import { ToastSeverity, WidgetRuntimeContext } from './widgets/sharedWidgetTypes';
 
 interface AppRuntimeProps {
@@ -550,6 +551,7 @@ export const AppRuntime: React.FC<AppRuntimeProps> = ({
 
   const renderOutlineNode = (blk: PageBlock, depth = 0): React.ReactNode => {
     const wt = resolveBlockWidgetType(blk);
+    const WidgetIcon = getWidgetIcon(wt);
     const isSel = selectedBlockId === blk.id;
     const slotChildren = blk.slots ? Object.entries(blk.slots) : [];
     return (
@@ -564,7 +566,10 @@ export const AppRuntime: React.FC<AppRuntimeProps> = ({
               : 'text-slate-700 hover:bg-slate-50'
           }`}
         >
-          <span className="truncate">{blk.title || wt}</span>
+          <span className="flex items-center gap-1.5 min-w-0">
+            <WidgetIcon className={`w-3.5 h-3.5 shrink-0 ${isSel ? 'text-blue-600' : 'text-slate-400'}`} />
+            <span className="truncate">{blk.title || wt}</span>
+          </span>
           <span className="text-[10px] font-mono text-slate-400 shrink-0">{wt}</span>
         </button>
         {blk.children?.map((c) => renderOutlineNode(c, depth + 1))}
@@ -815,29 +820,40 @@ export const AppRuntime: React.FC<AppRuntimeProps> = ({
                       </button>
                       {!isCollapsed && (
                         <div className="p-1.5 grid grid-cols-2 gap-1.5 bg-white">
-                          {items.map((item) => (
-                            <button
-                              key={item.type}
-                              type="button"
-                              draggable
-                              onDragStart={(e) => {
-                                e.dataTransfer.setData(
-                                  'application/coregrid-widget',
-                                  JSON.stringify({ kind: 'new_widget', widgetType: item.type })
-                                );
-                              }}
-                              onClick={() => placeWidget(item.type)}
-                              title={`${item.description} (Drag or Click to place)`}
-                              className="p-2 rounded border border-slate-200 hover:border-blue-500 hover:bg-blue-50/40 text-left transition-colors cursor-grab active:cursor-grabbing"
-                            >
-                              <div className="text-[11px] font-semibold text-slate-800 truncate">
-                                {item.label}
-                              </div>
-                              <div className="text-[10px] font-mono text-slate-400 truncate mt-0.5">
-                                {item.isContainer ? 'Container' : `${item.defaultSpan24}/24`}
-                              </div>
-                            </button>
-                          ))}
+                          {items.map((item) => {
+                            const WidgetIcon = getWidgetIcon(item.type);
+                            const badgeTone = WIDGET_CATEGORY_ICON_BADGE[item.category];
+                            return (
+                              <button
+                                key={item.type}
+                                type="button"
+                                draggable
+                                onDragStart={(e) => {
+                                  e.dataTransfer.setData(
+                                    'application/coregrid-widget',
+                                    JSON.stringify({ kind: 'new_widget', widgetType: item.type })
+                                  );
+                                }}
+                                onClick={() => placeWidget(item.type)}
+                                title={`${item.description} (Drag or Click to place)`}
+                                className="group p-2 rounded-lg border border-slate-200 hover:border-blue-500 hover:bg-blue-50/40 text-left transition-all cursor-grab active:cursor-grabbing flex items-center gap-2"
+                              >
+                                <span
+                                  className={`w-7 h-7 rounded-md border flex items-center justify-center shrink-0 transition-transform group-hover:scale-105 ${badgeTone}`}
+                                >
+                                  <WidgetIcon className="w-3.5 h-3.5" />
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-[11px] font-semibold text-slate-800 truncate leading-tight">
+                                    {item.label}
+                                  </div>
+                                  <div className="text-[10px] font-mono text-slate-400 truncate mt-0.5 leading-tight">
+                                    {item.isContainer ? 'Container' : `${item.defaultSpan24}/24`}
+                                  </div>
+                                </div>
+                              </button>
+                            );
+                          })}
                         </div>
                       )}
                     </div>
@@ -1508,22 +1524,33 @@ export const AppRuntime: React.FC<AppRuntimeProps> = ({
               </button>
             </div>
             <div className="p-4 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {WIDGET_CATALOG.map((item) => (
-                <button
-                  key={item.type}
-                  type="button"
-                  onClick={() => {
-                    placeWidget(item.type, quickAddTarget.parentId, quickAddTarget.slotKey);
-                    setQuickAddTarget(null);
-                  }}
-                  className="p-2.5 rounded-lg border border-slate-200 hover:border-blue-500 hover:bg-blue-50/40 text-left"
-                >
-                  <div className="text-xs font-semibold text-slate-800">{item.label}</div>
-                  <div className="text-[10px] text-slate-400 truncate mt-0.5">
-                    {item.category}
-                  </div>
-                </button>
-              ))}
+              {WIDGET_CATALOG.map((item) => {
+                const WidgetIcon = getWidgetIcon(item.type);
+                const badgeTone = WIDGET_CATEGORY_ICON_BADGE[item.category];
+                return (
+                  <button
+                    key={item.type}
+                    type="button"
+                    onClick={() => {
+                      placeWidget(item.type, quickAddTarget.parentId, quickAddTarget.slotKey);
+                      setQuickAddTarget(null);
+                    }}
+                    className="group p-2.5 rounded-lg border border-slate-200 hover:border-blue-500 hover:bg-blue-50/40 text-left flex items-center gap-2.5 transition-colors"
+                  >
+                    <span
+                      className={`w-8 h-8 rounded-md border flex items-center justify-center shrink-0 ${badgeTone}`}
+                    >
+                      <WidgetIcon className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-semibold text-slate-800 truncate">{item.label}</div>
+                      <div className="text-[10px] text-slate-400 truncate mt-0.5">
+                        {item.isContainer ? 'Container' : `${item.defaultSpan24}/24`}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>

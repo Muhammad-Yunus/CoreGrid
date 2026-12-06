@@ -27,7 +27,7 @@ Build enterprise web apps, IoT operational dashboards, approval workflows, and R
 ### App Runtime — Visual UI Design Mode & Block Inspector
 
 <p align="center">
-  <img src="docs/Screenshot_2026-12-06_191818_b10d9b1e.png" alt="CoreGrid App Runtime UI Design Mode & Block Inspector" width="100%" />
+  <img src="docs/Screenshot_2026-12-06_194321_52067897.png" alt="CoreGrid App Runtime UI Design Mode & Block Inspector" width="100%" />
 </p>
 
 ### Platform Studio, Global Governance & App Runtime (18 Screens · Scrollable 2-Column Grid)
@@ -36,7 +36,7 @@ Build enterprise web apps, IoT operational dashboards, approval workflows, and R
 <table>
   <tr>
     <td width="50%" align="center" valign="top">
-      <img src="docs/Screenshot_2026-12-06_191824_4a5d8e33.png" alt="Theme & Scoped CSS Studio" width="100%" />
+      <img src="docs/Screenshot_2026-12-06_194325_cba213a6.png" alt="Theme & Scoped CSS Studio" width="100%" />
       <br />
       <sub><strong>1. Theme &amp; Scoped CSS Studio</strong> · Design Tokens, Presets &amp; Linted CSS</sub>
     </td>
