@@ -61,8 +61,12 @@ export const CommitModal: React.FC<CommitModalProps> = ({
     onCommit(message.trim() || suggestedMessage);
   };
 
+  const formatSectionLabel = (section: string) =>
+    section.toLowerCase() === 'jabatan' ? 'Position' : section;
+
   const sectionCounts = diffItems.reduce<Record<string, number>>((acc, item) => {
-    acc[item.section] = (acc[item.section] ?? 0) + 1;
+    const label = formatSectionLabel(item.section);
+    acc[label] = (acc[label] ?? 0) + 1;
     return acc;
   }, {});
 
@@ -168,7 +172,7 @@ export const CommitModal: React.FC<CommitModalProps> = ({
                           [{item.action}]
                         </span>
                         <span className="text-slate-500 font-medium shrink-0">
-                          {item.section}:
+                          {formatSectionLabel(item.section)}:
                         </span>
                         <span className="text-slate-800 truncate">{item.detail}</span>
                       </div>

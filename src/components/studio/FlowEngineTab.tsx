@@ -3530,8 +3530,13 @@ export const FlowEngineTab: React.FC<FlowEngineTabProps> = ({
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
           <div className="w-full max-w-5xl max-h-[88vh] flex flex-col">
             <IntegrationsVaultPanel
-              workspace={workspace}
-              onUpdateWorkspace={onUpdateWorkspace}
+              configs={workspace.integrationConfigs ?? []}
+              onUpdateConfigs={(nextConfigs) =>
+                onUpdateWorkspace({
+                  ...workspace,
+                  integrationConfigs: nextConfigs,
+                })
+              }
               initialFilterKind={vaultFilterKind}
               onClose={() => setVaultOpen(false)}
             />
@@ -4386,7 +4391,7 @@ const InlineNodeConfigEditor: React.FC<InlineNodeConfigEditorProps> = ({
 
             <div className="p-2.5 rounded-md border border-slate-200 bg-slate-50/70 space-y-2">
               <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                Org Hierarchy &amp; Jabatan Scope
+                Org Hierarchy &amp; Position Scope
               </div>
               <div>
                 <label className="block text-[11px] font-medium text-slate-600 mb-1">
@@ -4408,7 +4413,7 @@ const InlineNodeConfigEditor: React.FC<InlineNodeConfigEditorProps> = ({
               <div className="grid grid-cols-2 gap-2 items-center">
                 <div>
                   <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                    Position / Jabatan
+                    Position
                   </label>
                   <select
                     value={String(config.assigneePositionId ?? '')}

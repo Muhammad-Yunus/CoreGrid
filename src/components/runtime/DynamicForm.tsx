@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Lock } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ExternalLink, FileUp, Loader2, Lock, Trash2 } from 'lucide-react';
 import {
   createCollectionRecord,
   evaluateExpression,
@@ -9,8 +9,10 @@ import {
   updateCollectionRecordSafe,
   validateRecordPayload,
 } from '../../engine/coreEngine';
+import { authFetch, downloadAuthenticatedBinary } from '../../lib/authClient';
 import {
   ActorContext,
+  BinaryObjectRef,
   CollectionField,
   CoreGridRecord,
   CoreGridWorkspace,
@@ -109,6 +111,7 @@ export const DynamicForm: React.FC<DynamicFormProps> = ({
   const [formState, setFormState] = useState<Record<string, unknown>>(() =>
     buildInitialValues(collection?.fields ?? [], initialRecord, exprContext)
   );
+  const [uploadingFields, setUploadingFields] = useState<Record<string, boolean>>({});
   const [feedback, setFeedback] = useState<{
     kind: 'success' | 'warning' | 'error';
     message: string;
@@ -116,8 +119,60 @@ export const DynamicForm: React.FC<DynamicFormProps> = ({
 
   useEffect(() => {
     setFormState(buildInitialValues(collection?.fields ?? [], initialRecord, exprContext));
+    setUploadingFields({});
     setFeedback(null);
   }, [collectionId, initialRecord?.id, collection?.fields.length]);
+
+  const handleBinaryUpload = async (field: CollectionField, file: File | null) => {
+    if (!file) return;
+    setUploadingFields((prev) => ({ ...prev, [field.name]: true }));
+    setFeedback(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('workspaceId', workspace.id);
+      fd.append('collectionId', collectionId);
+      fd.append('fieldName', field.name);
+      if (initialRecord?.id) {
+        fd.append('recordId', initialRecord.id);
+      }
+      const res = await authFetch('/api/storage/binary', {
+        method: 'POST',
+        body: fd,
+      });
+      const payload = (await res.json()) as Partial<BinaryObjectRef> & { error?: string };
+      if (!res.ok || !payload.objectKey) {
+        setFeedback({
+          kind: 'error',
+          message: payload.error || `Failed to upload "${file.name}" to RustFS.`,
+        });
+        return;
+      }
+      setFormState((prev) => ({ ...prev, [field.name]: payload }));
+    } catch {
+      setFeedback({
+        kind: 'error',
+        message: `Unable to reach binary storage endpoint for "${file.name}".`,
+      });
+    } finally {
+      setUploadingFields((prev) => ({ ...prev, [field.name]: false }));
+    }
+  };
+
+  const handleBinaryClear = async (fieldName: string, currentVal: unknown) => {
+    setFormState((prev) => ({ ...prev, [fieldName]: null }));
+    if (
+      currentVal &&
+      typeof currentVal === 'object' &&
+      'objectKey' in currentVal &&
+      typeof (currentVal as BinaryObjectRef).objectKey === 'string'
+    ) {
+      const key = (currentVal as BinaryObjectRef).objectKey;
+      authFetch(`/api/storage/binary/object?key=${encodeURIComponent(key)}`, {
+        method: 'DELETE',
+      }).catch(() => {});
+    }
+  };
 
   if (!collection) {
     return (
@@ -275,7 +330,7 @@ export const DynamicForm: React.FC<DynamicFormProps> = ({
         {visibleFields.map((field) => {
           const isReadOnly = acl.readOnlyFields.includes(field.name);
           const val = formState[field.name];
-          const isWide = field.type === 'text' || field.type === 'json';
+          const isWide = field.type === 'text' || field.type === 'json' || field.type === 'binary';
           const resolvedPlaceholder = field.placeholder
             ? evaluateExpression(field.placeholder, { ...exprContext, targetType: field.type })
             : undefined;
@@ -369,6 +424,87 @@ export const DynamicForm: React.FC<DynamicFormProps> = ({
                       placeholder={resolvedPlaceholder ?? `Enter ${field.label.toLowerCase()}`}
                       className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-500"
                     />
+                  ) : field.type === 'binary' ? (
+                    (() => {
+                      const bin =
+                        val && typeof val === 'object' && 'objectKey' in (val as Record<string, unknown>)
+                          ? (val as BinaryObjectRef)
+                          : null;
+                      const isUploading = Boolean(uploadingFields[field.name]);
+                      const sizeLabel = bin
+                        ? bin.sizeBytes >= 1024 * 1024
+                          ? `${(bin.sizeBytes / (1024 * 1024)).toFixed(2)} MB`
+                          : `${Math.max(1, Math.round(bin.sizeBytes / 1024))} KB`
+                        : '';
+                      return (
+                        <div className="border border-dashed border-slate-300 rounded-md p-3 bg-slate-50/70 space-y-2">
+                          {bin && (
+                            <div className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded px-3 py-2">
+                              <div className="min-w-0">
+                                <div className="text-xs font-medium text-slate-900 truncate">
+                                  {bin.fileName}
+                                </div>
+                                <div className="text-[11px] font-mono text-slate-500 truncate">
+                                  {sizeLabel} · {bin.mimeType}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void downloadAuthenticatedBinary(
+                                      bin.url || bin.objectKey,
+                                      bin.fileName
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded hover:bg-blue-100"
+                                >
+                                  <ExternalLink className="w-3 h-3" />
+                                  Open
+                                </button>
+                                {!isReadOnly && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleBinaryClear(field.name, val)}
+                                    className="p-1 text-slate-400 hover:text-rose-600 rounded"
+                                    title="Remove file"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {!isReadOnly && (
+                            <label className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 cursor-pointer">
+                              {isUploading ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                              ) : (
+                                <FileUp className="w-3.5 h-3.5 text-cyan-600" />
+                              )}
+                              <span>
+                                {isUploading
+                                  ? 'Uploading...'
+                                  : bin
+                                  ? 'Replace File'
+                                  : 'Upload Binary File'}
+                              </span>
+                              <input
+                                type="file"
+                                disabled={isUploading}
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0] ?? null;
+                                  void handleBinaryUpload(field, f);
+                                  e.target.value = '';
+                                }}
+                                className="hidden"
+                              />
+                            </label>
+                          )}
+                        </div>
+                      );
+                    })()
                   ) : field.type === 'json' ? (
                     <textarea
                       rows={3}

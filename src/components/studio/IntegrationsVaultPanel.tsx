@@ -23,15 +23,14 @@ import {
   rekeyIntegrationConfigs,
 } from '../../engine/cryptoVault';
 import {
-  CoreGridWorkspace,
   EncryptedSecretEnvelope,
   IntegrationConfig,
   IntegrationKind,
 } from '../../types/coregrid';
 
 interface IntegrationsVaultPanelProps {
-  workspace: CoreGridWorkspace;
-  onUpdateWorkspace: (next: CoreGridWorkspace) => void;
+  configs: IntegrationConfig[];
+  onUpdateConfigs: (next: IntegrationConfig[]) => void;
   initialFilterKind?: IntegrationKind | 'all';
   onClose?: () => void;
   mode?: 'modal' | 'tab';
@@ -159,13 +158,12 @@ function defaultSettingsForKind(kind: IntegrationKind): Record<string, string | 
 }
 
 export const IntegrationsVaultPanel: React.FC<IntegrationsVaultPanelProps> = ({
-  workspace,
-  onUpdateWorkspace,
+  configs,
+  onUpdateConfigs,
   initialFilterKind = 'all',
   onClose,
   mode = 'modal',
 }) => {
-  const configs = workspace.integrationConfigs ?? [];
   const [filterKind, setFilterKind] = useState<IntegrationKind | 'all'>(initialFilterKind);
   const [selectedId, setSelectedId] = useState<string>(configs[0]?.id ?? '');
   const [secretInputs, setSecretInputs] = useState<Record<string, string>>({});
@@ -186,10 +184,7 @@ export const IntegrationsVaultPanel: React.FC<IntegrationsVaultPanelProps> = ({
     visibleConfigs.find((c) => c.id === selectedId) ?? visibleConfigs[0] ?? null;
 
   const updateConfigs = (nextList: IntegrationConfig[]) => {
-    onUpdateWorkspace({
-      ...workspace,
-      integrationConfigs: nextList,
-    });
+    onUpdateConfigs(nextList);
   };
 
   const handleCreateConfig = async (kind: IntegrationKind) => {

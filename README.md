@@ -24,93 +24,126 @@ Build enterprise web apps, IoT operational dashboards, approval workflows, and R
 
 ## 📸 Visual Showcase
 
-### App Runtime — Visual UI Design Mode & Widget Composer
+### App Runtime — Visual UI Design Mode & Block Inspector
 
 <p align="center">
-  <img src="docs/Screenshot_2026-12-05_215202_40da30aa.png" alt="CoreGrid App Runtime UI Design Mode & Widget Composer" width="100%" />
+  <img src="docs/Screenshot_2026-12-06_191818_b10d9b1e.png" alt="CoreGrid App Runtime UI Design Mode & Block Inspector" width="100%" />
 </p>
 
-### Platform Studio & Runtime Modules (13 Screens)
+### Platform Studio, Global Governance & App Runtime (18 Screens · Scrollable 2-Column Grid)
 
+<div style="max-height: 780px; overflow-y: auto; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px;">
 <table>
   <tr>
-    <td width="33%" align="center" valign="top">
-      <img src="docs/Screenshot_2026-12-05_215208_3ed91e07.png" alt="Data Modeler Schema & Records" width="100%" />
+    <td width="50%" align="center" valign="top">
+      <img src="docs/Screenshot_2026-12-06_191824_4a5d8e33.png" alt="Theme & Scoped CSS Studio" width="100%" />
       <br />
-      <sub><strong>1. Data Modeler</strong> · Schema Fields & Records Inspector</sub>
+      <sub><strong>1. Theme &amp; Scoped CSS Studio</strong> · Design Tokens, Presets &amp; Linted CSS</sub>
     </td>
-    <td width="33%" align="center" valign="top">
-      <img src="docs/Screenshot_2026-12-05_215227_ce9e35ae.png" alt="Data Modeler ERD Viewer" width="100%" />
+    <td width="50%" align="center" valign="top">
+      <img src="docs/Screenshot_2026-12-06_191832_1310c2dd.png" alt="Data Modeler Schema & Records" width="100%" />
       <br />
-      <sub><strong>2. Interactive ERD</strong> · Entity Relations & FK Graph</sub>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <img src="docs/Screenshot_2026-12-05_215410_96cf9844.png" alt="Dynamic Rule Engine Studio" width="100%" />
-      <br />
-      <sub><strong>3. Rule Engine</strong> · Decision Matrix & Live Simulator</sub>
+      <sub><strong>2. Data Modeler</strong> · Typed Schema Fields &amp; Records Inspector</sub>
     </td>
   </tr>
   <tr>
-    <td width="33%" align="center" valign="top">
-      <img src="docs/Screenshot_2026-12-05_215523_7f9ba5f7.png" alt="Flow Engine Visual DAG" width="100%" />
+    <td width="50%" align="center" valign="top">
+      <img src="docs/Screenshot_2026-12-06_191836_c542dece.png" alt="Data Modeler ERD Viewer" width="100%" />
       <br />
-      <sub><strong>4. Flow Engine</strong> · Visual DAG & Step Replay</sub>
+      <sub><strong>3. Interactive ERD</strong> · Entity Relations &amp; Foreign Key Graph</sub>
     </td>
-    <td width="33%" align="center" valign="top">
-      <img src="docs/Screenshot_2026-12-05_215528_55df500a.png" alt="ACL Role Registry" width="100%" />
+    <td width="50%" align="center" valign="top">
+      <img src="docs/Screenshot_2026-12-06_191842_61327222.png" alt="Dynamic Rule Engine Studio" width="100%" />
       <br />
-      <sub><strong>5. ACL · Roles</strong> · Dynamic Role & Rank Registry</sub>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <img src="docs/Screenshot_2026-12-05_215531_7bfc6e06.png" alt="Collection ACL Matrix" width="100%" />
-      <br />
-      <sub><strong>6. ACL · Collection Matrix</strong> · CRUD, Row Predicate & Field Masks</sub>
+      <sub><strong>4. Rule Engine</strong> · Decision Matrix &amp; Live Simulator</sub>
     </td>
   </tr>
   <tr>
-    <td width="33%" align="center" valign="top">
-      <img src="docs/Screenshot_2026-12-05_215535_098658fb.png" alt="Org Groups Jabatan Members" width="100%" />
+    <td width="50%" align="center" valign="top">
+      <img src="docs/Screenshot_2026-12-06_191901_84ec98c2.png" alt="Flow Engine Visual DAG" width="100%" />
       <br />
-      <sub><strong>7. ACL · Org Hierarchy</strong> · Cascading Groups, Jabatan & Members</sub>
+      <sub><strong>5. Flow Engine</strong> · Visual DAG, Node Inspector &amp; Step Replay</sub>
     </td>
-    <td width="33%" align="center" valign="top">
-      <img src="docs/Screenshot_2026-12-05_215538_3afe6502.png" alt="Combined Role and Group ACL" width="100%" />
+    <td width="50%" align="center" valign="top">
+      <img src="docs/Screenshot_2026-12-06_191905_93c3a22a.png" alt="ACL Role Registry" width="100%" />
       <br />
-      <sub><strong>8. ACL · Combined Policies</strong> · Scoped Rules & Effective Simulator</sub>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <img src="docs/Screenshot_2026-12-05_215542_a30907d3.png" alt="Versioning Commit History" width="100%" />
-      <br />
-      <sub><strong>9. Versioning</strong> · Commit Timeline, Auto-Commit & Rollback</sub>
+      <sub><strong>6. ACL · Roles</strong> · Dynamic Role &amp; Rank Registry</sub>
     </td>
   </tr>
   <tr>
-    <td width="33%" align="center" valign="top">
-      <img src="docs/Screenshot_2026-12-05_215546_06dcb618.png" alt="Configuration Vault AES-256-GCM" width="100%" />
+    <td width="50%" align="center" valign="top">
+      <img src="docs/Screenshot_2026-12-06_191908_192d36d8.png" alt="Collection ACL Matrix" width="100%" />
       <br />
-      <sub><strong>10. Configuration Vault</strong> · Encrypted AES-256-GCM Profiles</sub>
+      <sub><strong>7. ACL · Collection Matrix</strong> · CRUD, Row Predicate &amp; Field Masks</sub>
     </td>
-    <td width="33%" align="center" valign="top">
-      <img src="docs/Screenshot_2026-12-05_215552_c46916b5.png" alt="App Runtime Overview Kanban" width="100%" />
+    <td width="50%" align="center" valign="top">
+      <img src="docs/Screenshot_2026-12-06_191913_732c8998.png" alt="ACL Workspace Members" width="100%" />
       <br />
-      <sub><strong>11. App Runtime · Overview</strong> · Live KPIs & Kanban Pipeline</sub>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <img src="docs/Screenshot_2026-12-05_215555_aa9fab78.png" alt="App Runtime Purchase Orders" width="100%" />
-      <br />
-      <sub><strong>12. App Runtime · Operations</strong> · Dynamic Table & Bound Forms</sub>
+      <sub><strong>8. ACL · Workspace Members</strong> · User, Position &amp; Org Group Role Mapping</sub>
     </td>
   </tr>
   <tr>
-    <td width="33%" align="center" valign="top">
-      <img src="docs/Screenshot_2026-12-05_215600_c641e186.png" alt="App Runtime Vendors and Auto-Commit" width="100%" />
+    <td width="50%" align="center" valign="top">
+      <img src="docs/Screenshot_2026-12-06_191924_ae150ee3.png" alt="Combined Role Group Position ACL" width="100%" />
       <br />
-      <sub><strong>13. App Runtime · Directory</strong> · Suppliers Grid & Auto-Commit Notice</sub>
+      <sub><strong>9. ACL · Combined Policies</strong> · Role + Group + Position &amp; Simulator</sub>
     </td>
-    <td width="33%" align="center" valign="top"></td>
-    <td width="33%" align="center" valign="top"></td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/Screenshot_2026-12-06_191932_d514dbd5.png" alt="Versioning Commit History" width="100%" />
+      <br />
+      <sub><strong>10. Versioning</strong> · Commit Timeline, Auto-Commit &amp; Rollback</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/Screenshot_2026-12-06_192003_f3bfc31a.png" alt="Configuration Vault AES-256-GCM" width="100%" />
+      <br />
+      <sub><strong>11. Platform Config · Vault</strong> · Encrypted AES-256-GCM Integrations</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/Screenshot_2026-12-06_192006_59c28589.png" alt="Platform Governance Users" width="100%" />
+      <br />
+      <sub><strong>12. Platform Config · Users</strong> · Governance &amp; IT/App User Roles</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/Screenshot_2026-12-06_192010_49269c9c.png" alt="Global App User Directory Org Groups" width="100%" />
+      <br />
+      <sub><strong>13. Global Directory · Org Groups</strong> · Cross-Workspace Org Hierarchy</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/Screenshot_2026-12-06_192013_14a2b376.png" alt="Global App User Directory Positions" width="100%" />
+      <br />
+      <sub><strong>14. Global Directory · Positions</strong> · Company-Wide Positions Registry</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/Screenshot_2026-12-06_192016_0f0f8908.png" alt="Global App User Directory Employee" width="100%" />
+      <br />
+      <sub><strong>15. Global Directory · Employee</strong> · App Users Org &amp; Position Master</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/Screenshot_2026-12-06_192042_cc2aee09.png" alt="App User View Overview" width="100%" />
+      <br />
+      <sub><strong>16. App User View · Overview</strong> · Simplified Header, KPIs &amp; Kanban</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/Screenshot_2026-12-06_192045_8530a8b2.png" alt="App User View Purchase Orders" width="100%" />
+      <br />
+      <sub><strong>17. App User View · Purchase Orders</strong> · Dynamic Table &amp; Bound Form</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/Screenshot_2026-12-06_192049_83aaffbd.png" alt="App User View Vendors" width="100%" />
+      <br />
+      <sub><strong>18. App User View · Vendors</strong> · Suppliers Directory Grid</sub>
+    </td>
   </tr>
 </table>
+</div>
 
 ---
 
@@ -119,7 +152,7 @@ Build enterprise web apps, IoT operational dashboards, approval workflows, and R
 ```text
 coregrid/
 ├── docs/                                # Documentation screenshots & visual assets
-│   └── Screenshot_2026-12-05_*.png
+│   └── Screenshot_2026-12-06_*.png
 ├── index.html                           # HTML entry point, fonts & OpenGraph metadata
 ├── metadata.json                        # App capability manifest
 ├── package.json                         # Scripts & package dependencies

@@ -22,6 +22,7 @@ import {
   OrgMember,
   OrgPosition,
   PendingApprovalTask,
+  RoleAssignmentRule,
   RoleDefinition,
   RoleId,
   RuleAction,
@@ -145,7 +146,10 @@ export function getWorkspaceRoles(workspace: CoreGridWorkspace): RoleDefinition[
   return merged;
 }
 
-export function getGroupPath(workspace: CoreGridWorkspace, groupId?: string): OrgGroup[] {
+export function getGroupPath(
+  workspace: Pick<CoreGridWorkspace, 'orgGroups'>,
+  groupId?: string
+): OrgGroup[] {
   if (!groupId) return [];
   const groups = workspace.orgGroups ?? [];
   const byId = new Map(groups.map((g) => [g.id, g]));
@@ -160,12 +164,18 @@ export function getGroupPath(workspace: CoreGridWorkspace, groupId?: string): Or
   return chain;
 }
 
-export function getGroupPathLabel(workspace: CoreGridWorkspace, groupId?: string): string {
+export function getGroupPathLabel(
+  workspace: Pick<CoreGridWorkspace, 'orgGroups'>,
+  groupId?: string
+): string {
   const path = getGroupPath(workspace, groupId);
   return path.map((g) => g.name).join(' › ');
 }
 
-export function getDescendantGroupIds(workspace: CoreGridWorkspace, rootGroupId: string): string[] {
+export function getDescendantGroupIds(
+  workspace: Pick<CoreGridWorkspace, 'orgGroups'>,
+  rootGroupId: string
+): string[] {
   const groups = workspace.orgGroups ?? [];
   if (!groups.some((g) => g.id === rootGroupId)) return [rootGroupId];
   const childrenMap = new Map<string, string[]>();
@@ -192,8 +202,86 @@ export function getDescendantGroupIds(workspace: CoreGridWorkspace, rootGroupId:
   return result;
 }
 
-export function getAncestorGroupIds(workspace: CoreGridWorkspace, leafGroupId: string): string[] {
+export function getAncestorGroupIds(
+  workspace: Pick<CoreGridWorkspace, 'orgGroups'>,
+  leafGroupId: string
+): string[] {
   return getGroupPath(workspace, leafGroupId).map((g) => g.id);
+}
+
+export interface ResolvedEmployeeRole {
+  roleId: RoleId;
+  source: 'user' | 'position' | 'group' | 'default';
+  matchedRule?: RoleAssignmentRule;
+}
+
+export function resolveEmployeeWorkspaceRole(
+  workspace: CoreGridWorkspace,
+  user: { id: string; email?: string },
+  employee: { groupId?: string; positionId?: string } | undefined,
+  orgGroups: OrgGroup[]
+): ResolvedEmployeeRole {
+  const roles = getWorkspaceRoles(workspace);
+  const validRoleIds = new Set(roles.map((r) => r.id));
+  const defaultRoleId =
+    roles.find((r) => r.id === 'Staff')?.id ??
+    roles[roles.length - 1]?.id ??
+    roles[0]?.id ??
+    'Staff';
+
+  const rules = workspace.roleMappings ?? [];
+
+  // 1. Direct App User -> Role mapping
+  const userRule = rules.find(
+    (r) => r.targetType === 'user' && r.targetId === user.id && validRoleIds.has(r.roleId)
+  );
+  if (userRule) {
+    return { roleId: userRule.roleId, source: 'user', matchedRule: userRule };
+  }
+
+  // 2. Position (Jabatan) -> Role mapping
+  if (employee?.positionId) {
+    const posRule = rules.find(
+      (r) =>
+        r.targetType === 'position' &&
+        r.targetId === employee.positionId &&
+        validRoleIds.has(r.roleId)
+    );
+    if (posRule) {
+      return { roleId: posRule.roleId, source: 'position', matchedRule: posRule };
+    }
+  }
+
+  // 3. Org Group (Entity/Division/Department/Team/Unit) -> Role mapping (nearest group wins)
+  if (employee?.groupId) {
+    const path = getGroupPath({ orgGroups }, employee.groupId);
+    for (let i = path.length - 1; i >= 0; i--) {
+      const grp = path[i];
+      const isExact = i === path.length - 1;
+      const grpRule = rules.find(
+        (r) =>
+          r.targetType === 'group' &&
+          r.targetId === grp.id &&
+          validRoleIds.has(r.roleId) &&
+          (isExact || r.cascadeChildGroups !== false)
+      );
+      if (grpRule) {
+        return { roleId: grpRule.roleId, source: 'group', matchedRule: grpRule };
+      }
+    }
+  }
+
+  // 4. Legacy workspace.orgMembers fallback (for pre-migration workspaces)
+  const legacyMember = (workspace.orgMembers ?? []).find(
+    (m) =>
+      m.id === user.id ||
+      (Boolean(m.email) && Boolean(user.email) && m.email!.toLowerCase() === user.email!.toLowerCase())
+  );
+  if (legacyMember && validRoleIds.has(legacyMember.roleId)) {
+    return { roleId: legacyMember.roleId, source: 'user' };
+  }
+
+  return { roleId: defaultRoleId, source: 'default' };
 }
 
 export function doesActorMatchGroup(
@@ -1428,6 +1516,7 @@ export function resolveFieldDefaultValue(
   if (field.type === 'number' || field.type === 'currency') return 0;
   if (field.type === 'enum' && field.options?.length) return field.options[0];
   if (field.type === 'json') return {};
+  if (field.type === 'binary') return null;
   return '';
 }
 
@@ -1446,7 +1535,9 @@ export function validateRecordPayload(
     const isEmpty =
       val === undefined ||
       val === null ||
-      (typeof val === 'string' && val.trim() === '');
+      (typeof val === 'string' && val.trim() === '') ||
+      (field.type === 'binary' &&
+        (typeof val !== 'object' || !('objectKey' in (val as Record<string, unknown>))));
 
     if (field.required && field.type !== 'boolean' && isEmpty) {
       return `Field "${field.label}" is required.`;
@@ -5187,12 +5278,22 @@ export function validateAndNormalizeWorkspace(
     orgMembers: Array.isArray(obj.orgMembers)
       ? (obj.orgMembers as CoreGridWorkspace['orgMembers'])
       : [],
+    roleMappings: Array.isArray(obj.roleMappings)
+      ? (obj.roleMappings as CoreGridWorkspace['roleMappings'])
+      : [],
     aclPolicies: Array.isArray(obj.aclPolicies)
       ? (obj.aclPolicies as CoreGridWorkspace['aclPolicies'])
       : [],
     integrationConfigs: Array.isArray(obj.integrationConfigs)
       ? (obj.integrationConfigs as CoreGridWorkspace['integrationConfigs'])
       : [],
+    appTheme:
+      obj.appTheme && typeof obj.appTheme === 'object' && !Array.isArray(obj.appTheme)
+        ? (obj.appTheme as CoreGridWorkspace['appTheme'])
+        : undefined,
+    reusableBlocks: Array.isArray(obj.reusableBlocks)
+      ? (obj.reusableBlocks as CoreGridWorkspace['reusableBlocks'])
+      : undefined,
     acl:
       obj.acl && typeof obj.acl === 'object' && !Array.isArray(obj.acl)
         ? {

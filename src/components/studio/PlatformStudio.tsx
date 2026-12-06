@@ -1,8 +1,15 @@
 import React from 'react';
-import { Database, GitBranch, History, Scale, Shield, SlidersHorizontal } from 'lucide-react';
+import {
+  Database,
+  GitBranch,
+  History,
+  Scale,
+  Shield,
+} from 'lucide-react';
 import {
   CommitDiffItem,
   CoreGridWorkspace,
+  PlatformUser,
   RoleId,
   VersioningSettings,
   WorkspaceCommit,
@@ -10,7 +17,6 @@ import {
 import { AclTab } from './AclTab';
 import { DataModelerTab } from './DataModelerTab';
 import { FlowEngineTab } from './FlowEngineTab';
-import { IntegrationsVaultPanel } from './IntegrationsVaultPanel';
 import { RuleEngineTab } from './RuleEngineTab';
 import { VersioningTab } from './VersioningTab';
 
@@ -19,12 +25,12 @@ export type StudioTab =
   | 'rule_engine'
   | 'flow_engine'
   | 'acl'
-  | 'versioning'
-  | 'configuration';
+  | 'versioning';
 
 interface PlatformStudioProps {
   workspace: CoreGridWorkspace;
   role: RoleId;
+  platformUsers: PlatformUser[];
   activeTab: StudioTab;
   onChangeTab: (tab: StudioTab) => void;
   onUpdateWorkspace: (next: CoreGridWorkspace) => void;
@@ -37,6 +43,7 @@ interface PlatformStudioProps {
   onCommit: (message?: string, type?: 'manual' | 'autocommit') => void;
   onRollback: (commitId: string) => boolean;
   onApplyImportedSchema: (next: CoreGridWorkspace, commitMsg?: string) => void;
+  onOpenAppUserDirectory?: () => void;
 }
 
 const TABS: Array<{
@@ -49,12 +56,12 @@ const TABS: Array<{
   { id: 'flow_engine', label: 'Flow Engine', icon: GitBranch },
   { id: 'acl', label: 'ACL', icon: Shield },
   { id: 'versioning', label: 'Versioning', icon: History },
-  { id: 'configuration', label: 'Configuration', icon: SlidersHorizontal },
 ];
 
 export const PlatformStudio: React.FC<PlatformStudioProps> = ({
   workspace,
   role,
+  platformUsers,
   activeTab,
   onChangeTab,
   onUpdateWorkspace,
@@ -67,6 +74,7 @@ export const PlatformStudio: React.FC<PlatformStudioProps> = ({
   onCommit,
   onRollback,
   onApplyImportedSchema,
+  onOpenAppUserDirectory,
 }) => {
   return (
     <div className="flex flex-col flex-1 min-h-0">
@@ -122,7 +130,12 @@ export const PlatformStudio: React.FC<PlatformStudioProps> = ({
           />
         )}
         {activeTab === 'acl' && (
-          <AclTab workspace={workspace} onUpdateWorkspace={onUpdateWorkspace} />
+          <AclTab
+            workspace={workspace}
+            platformUsers={platformUsers}
+            onUpdateWorkspace={onUpdateWorkspace}
+            onOpenAppUserDirectory={onOpenAppUserDirectory}
+          />
         )}
         {activeTab === 'versioning' && (
           <VersioningTab
@@ -136,13 +149,6 @@ export const PlatformStudio: React.FC<PlatformStudioProps> = ({
             onCommit={onCommit}
             onRollback={onRollback}
             onApplyImportedSchema={onApplyImportedSchema}
-          />
-        )}
-        {activeTab === 'configuration' && (
-          <IntegrationsVaultPanel
-            workspace={workspace}
-            onUpdateWorkspace={onUpdateWorkspace}
-            mode="tab"
           />
         )}
       </div>

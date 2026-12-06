@@ -10,7 +10,19 @@ export type FieldType =
   | 'url'
   | 'enum'
   | 'json'
-  | 'relation';
+  | 'relation'
+  | 'binary';
+
+export interface BinaryObjectRef {
+  objectKey: string;
+  bucket: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  etag?: string | null;
+  uploadedAt: string;
+  url: string;
+}
 
 export interface CollectionField {
   name: string;
@@ -608,6 +620,31 @@ export interface OrgMember {
   extraGroupIds?: string[];
 }
 
+export interface GlobalEmployeeProfile {
+  userId: string;
+  employeeName: string;
+  email: string;
+  groupId: string;
+  positionId: string;
+  extraGroupIds?: string[];
+}
+
+export interface GlobalOrgDirectory {
+  orgGroups: OrgGroup[];
+  positions: OrgPosition[];
+  employees: GlobalEmployeeProfile[];
+}
+
+export type RoleMappingTargetType = 'user' | 'position' | 'group';
+
+export interface RoleAssignmentRule {
+  id: string;
+  roleId: RoleId;
+  targetType: RoleMappingTargetType;
+  targetId: string;
+  cascadeChildGroups?: boolean;
+}
+
 export interface ActorContext {
   roleId: RoleId;
   memberId?: string;
@@ -696,6 +733,7 @@ export interface CoreGridWorkspace {
   orgGroups?: OrgGroup[];
   positions?: OrgPosition[];
   orgMembers?: OrgMember[];
+  roleMappings?: RoleAssignmentRule[];
   aclPolicies?: ScopedACLRule[];
   integrationConfigs?: IntegrationConfig[];
   appTheme?: AppRuntimeTheme;
@@ -716,7 +754,7 @@ export interface CommitDiffItem {
     | 'Flows'
     | 'Roles'
     | 'Org Groups'
-    | 'Jabatan'
+    | 'Position'
     | 'Members'
     | 'ACL'
     | 'Integrations'
@@ -745,4 +783,20 @@ export interface VersioningSettings {
   autoCommitAfterChanges: number;
   autoCommitIdleSeconds: number;
 }
+
+export type PlatformRoleId = 'IT_USERS' | 'APP_USERS';
+
+export interface PlatformUser {
+  id: string;
+  name: string;
+  email: string;
+  platformRole: PlatformRoleId;
+  /** True only for the first registered user (Platform Administrator) */
+  isPlatformAdmin: boolean;
+  /** 1-based registration order (#1 = Platform Administrator) */
+  registrationOrder: number;
+  registeredAt: string;
+  linkedMemberId?: string;
+}
+
 

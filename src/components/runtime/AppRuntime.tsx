@@ -32,7 +32,6 @@ import {
   controlFlowTransaction,
   evaluateActorCanApproveTask,
   executeFlowPipeline,
-  getGroupPathLabel,
   resolveApprovalTask,
 } from '../../engine/coreEngine';
 import {
@@ -72,6 +71,7 @@ interface AppRuntimeProps {
   workspace: CoreGridWorkspace;
   role: RoleId;
   actor?: ActorContext;
+  canDevelop?: boolean;
   onUpdateWorkspace: (next: CoreGridWorkspace) => void;
   onSwitchToStudio?: () => void;
 }
@@ -111,6 +111,7 @@ export const AppRuntime: React.FC<AppRuntimeProps> = ({
   workspace,
   role,
   actor,
+  canDevelop = true,
   onUpdateWorkspace,
   onSwitchToStudio,
 }) => {
@@ -118,9 +119,6 @@ export const AppRuntime: React.FC<AppRuntimeProps> = ({
   const actorDisplay = effectiveActor.employeeName
     ? `${effectiveActor.employeeName} (${role})`
     : role;
-  const actorGroupLabel = effectiveActor.groupId
-    ? getGroupPathLabel(workspace, effectiveActor.groupId)
-    : '';
 
   const [activePageId, setActivePageId] = useState<string>(workspace.pages[0]?.id ?? '');
   const [uiDesignMode, setUiDesignMode] = useState<boolean>(false);
@@ -160,6 +158,14 @@ export const AppRuntime: React.FC<AppRuntimeProps> = ({
       setActivePageId(workspace.pages[0]?.id ?? '');
     }
   }, [workspace.id, workspace.pages, activePageId]);
+
+  useEffect(() => {
+    if (!canDevelop && uiDesignMode) {
+      setUiDesignMode(false);
+      setSelectedBlockId(null);
+      setShowThemePanel(false);
+    }
+  }, [canDevelop, uiDesignMode]);
 
   const activePage = workspace.pages.find((p) => p.id === activePageId) ?? workspace.pages[0];
   const appTheme: AppRuntimeTheme = workspace.appTheme ?? DEFAULT_APP_THEME;
@@ -679,32 +685,6 @@ export const AppRuntime: React.FC<AppRuntimeProps> = ({
               );
             })}
           </nav>
-
-          <div className="p-3 border-t border-slate-100 text-xs text-slate-500">
-            <div className="flex items-center justify-between">
-              <span>Collections</span>
-              <span className="font-mono tabular-nums font-medium text-slate-700">
-                {workspace.collections.length}
-              </span>
-            </div>
-            <div className="flex items-center justify-between mt-1">
-              <span>Active Role</span>
-              <span className="font-medium text-slate-700">{role}</span>
-            </div>
-            {effectiveActor.employeeName && (
-              <div className="flex items-center justify-between mt-1 gap-2">
-                <span className="shrink-0">Actor</span>
-                <span className="font-medium text-slate-700 truncate" title={effectiveActor.employeeName}>
-                  {effectiveActor.employeeName}
-                </span>
-              </div>
-            )}
-            {actorGroupLabel && (
-              <div className="mt-1 text-[11px] text-slate-400 truncate" title={actorGroupLabel}>
-                {actorGroupLabel}
-              </div>
-            )}
-          </div>
         </aside>
       ) : (
         <aside className="w-72 shrink-0 bg-white border-r border-slate-200 flex flex-col min-h-0">
@@ -1049,7 +1029,7 @@ export const AppRuntime: React.FC<AppRuntimeProps> = ({
                   </button>
                 )}
 
-                {uiDesignMode && (
+                {canDevelop && uiDesignMode && (
                   <>
                     <div className="inline-flex items-center rounded-md border border-slate-200 bg-white p-0.5">
                       {(
@@ -1089,31 +1069,33 @@ export const AppRuntime: React.FC<AppRuntimeProps> = ({
                   </>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUiDesignMode((p) => !p);
-                    setSelectedBlockId(null);
-                  }}
-                  className={`inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-md border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    uiDesignMode
-                      ? 'bg-orange-50 border-orange-300 text-orange-800'
-                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  <span>UI Design Mode: {uiDesignMode ? 'ON' : 'OFF'}</span>
-                  <span
-                    className={`w-7 h-4 rounded-full relative transition-colors ${
-                      uiDesignMode ? 'bg-orange-500' : 'bg-slate-300'
+                {canDevelop && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUiDesignMode((p) => !p);
+                      setSelectedBlockId(null);
+                    }}
+                    className={`inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-md border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      uiDesignMode
+                        ? 'bg-orange-50 border-orange-300 text-orange-800'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                     }`}
                   >
+                    <span>UI Design Mode: {uiDesignMode ? 'ON' : 'OFF'}</span>
                     <span
-                      className={`absolute top-0.5 w-3 h-3 rounded-full bg-white transition-transform ${
-                        uiDesignMode ? 'left-3.5' : 'left-0.5'
+                      className={`w-7 h-4 rounded-full relative transition-colors ${
+                        uiDesignMode ? 'bg-orange-500' : 'bg-slate-300'
                       }`}
-                    />
-                  </span>
-                </button>
+                    >
+                      <span
+                        className={`absolute top-0.5 w-3 h-3 rounded-full bg-white transition-transform ${
+                          uiDesignMode ? 'left-3.5' : 'left-0.5'
+                        }`}
+                      />
+                    </span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1384,34 +1366,36 @@ export const AppRuntime: React.FC<AppRuntimeProps> = ({
               {activePage.blocks.length === 0 ? (
                 <div className="bg-white border border-dashed border-slate-300 rounded-xl p-12 text-center">
                   <p className="text-sm font-semibold text-slate-800">
-                    Start composing "{activePage.title}"
+                    {canDevelop ? `Start composing "${activePage.title}"` : activePage.title}
                   </p>
                   <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-                    Enable UI Design Mode to drag or click widgets from 6 categories (General,
-                    Layout, Navigation, Data Entry, Data Display/Charts/Gauge, Feedback), insert
-                    Reusable Blocks, or apply an OutSystems Screen Template.
+                    {canDevelop
+                      ? 'Enable UI Design Mode to drag or click widgets from 6 categories (General, Layout, Navigation, Data Entry, Data Display/Charts/Gauge, Feedback), insert Reusable Blocks, or apply an OutSystems Screen Template.'
+                      : 'No components have been published to this page yet. Contact an IT Users developer to compose screens.'}
                   </p>
-                  <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-                    {workspace.collections.length === 0 && onSwitchToStudio && (
+                  {canDevelop && (
+                    <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                      {workspace.collections.length === 0 && onSwitchToStudio && (
+                        <button
+                          type="button"
+                          onClick={onSwitchToStudio}
+                          className="px-4 py-2 text-xs font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
+                        >
+                          Open Data Modeler
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={onSwitchToStudio}
-                        className="px-4 py-2 text-xs font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
+                        onClick={() => {
+                          setUiDesignMode(true);
+                          setPaletteTab('templates');
+                        }}
+                        className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
                       >
-                        Open Data Modeler
+                        {uiDesignMode ? 'Browse Screen Templates' : 'Open Visual Composer'}
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setUiDesignMode(true);
-                        setPaletteTab('templates');
-                      }}
-                      className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
-                    >
-                      {uiDesignMode ? 'Browse Screen Templates' : 'Open Visual Composer'}
-                    </button>
-                  </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div

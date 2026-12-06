@@ -3,7 +3,6 @@ import {
   ArrowRight,
   Briefcase,
   Building2,
-  FolderTree,
   Layers,
   Plus,
   Search,
@@ -16,20 +15,19 @@ import {
 } from 'lucide-react';
 import {
   checkApprovalMatrixAclAlignment,
-  getDescendantGroupIds,
   getEffectiveACL,
   getGroupPath,
   getGroupPathLabel,
   getWorkspaceRoles,
+  resolveEmployeeWorkspaceRole,
 } from '../../engine/coreEngine';
 import {
   ActorContext,
   CollectionACL,
   CoreGridWorkspace,
-  OrgGroup,
-  OrgGroupLevel,
   OrgMember,
-  OrgPosition,
+  PlatformUser,
+  RoleAssignmentRule,
   RoleDefinition,
   RoleId,
   ScopedACLRule,
@@ -38,66 +36,101 @@ import { LightCodeEditor } from '../common/LightCodeEditor';
 
 interface AclTabProps {
   workspace: CoreGridWorkspace;
+  platformUsers: PlatformUser[];
   onUpdateWorkspace: (next: CoreGridWorkspace) => void;
+  onOpenAppUserDirectory?: () => void;
 }
 
-type AclSectionTab = 'roles' | 'collection_acl' | 'org_structure' | 'scoped_policies';
-type OrgSubTab = 'groups' | 'positions' | 'members';
+type AclSectionTab = 'roles' | 'collection_acl' | 'members' | 'scoped_policies';
 
-const GROUP_LEVELS: Array<{ value: OrgGroupLevel; label: string }> = [
-  { value: 'entity', label: 'Entity / PT' },
-  { value: 'division', label: 'Division' },
-  { value: 'department', label: 'Department' },
-  { value: 'team', label: 'Team' },
-  { value: 'unit', label: 'Unit' },
-];
-
-export const AclTab: React.FC<AclTabProps> = ({ workspace, onUpdateWorkspace }) => {
+export const AclTab: React.FC<AclTabProps> = ({
+  workspace,
+  platformUsers,
+  onUpdateWorkspace,
+  onOpenAppUserDirectory,
+}) => {
   const roles = useMemo(() => getWorkspaceRoles(workspace), [workspace]);
   const orgGroups = workspace.orgGroups ?? [];
   const positions = workspace.positions ?? [];
   const orgMembers = workspace.orgMembers ?? [];
+  const roleMappings = workspace.roleMappings ?? [];
   const aclPolicies = workspace.aclPolicies ?? [];
 
+  const appUsers = useMemo(
+    () => platformUsers.filter((u) => u.platformRole === 'APP_USERS'),
+    [platformUsers]
+  );
+
+  const defaultAppUserRoleId = useMemo(
+    () =>
+      roles.find((r) => r.id === 'Staff')?.id ??
+      roles[roles.length - 1]?.id ??
+      roles[0]?.id ??
+      'Staff',
+    [roles]
+  );
+
+  const appUserMembers = useMemo(() => {
+    return appUsers.map((user) => {
+      const existing = orgMembers.find(
+        (m) =>
+          m.id === user.id ||
+          (Boolean(m.email) && m.email!.toLowerCase() === user.email.toLowerCase())
+      );
+      const member: OrgMember = existing
+        ? {
+            ...existing,
+            id: user.id,
+            employeeName: user.name,
+            email: user.email,
+          }
+        : {
+            id: user.id,
+            employeeName: user.name,
+            email: user.email,
+            roleId: defaultAppUserRoleId,
+            groupId: '',
+            positionId: '',
+          };
+      const resolved = resolveEmployeeWorkspaceRole(workspace, user, member, orgGroups);
+      return {
+        user,
+        assigned: resolved.source !== 'default',
+        resolved,
+        member: {
+          ...member,
+          roleId: resolved.roleId,
+        },
+      };
+    });
+  }, [appUsers, orgMembers, defaultAppUserRoleId, workspace, orgGroups]);
+
   const [subTab, setSubTab] = useState<AclSectionTab>('roles');
-  const [orgSubTab, setOrgSubTab] = useState<OrgSubTab>('groups');
   const [selectedRole, setSelectedRole] = useState<RoleId>(roles[0]?.id ?? 'Staff');
 
   // Search filters
   const [roleSearch, setRoleSearch] = useState('');
-  const [orgSearch, setOrgSearch] = useState('');
+  const [memberSearch, setMemberSearch] = useState('');
 
   // New Role form
   const [newRoleName, setNewRoleName] = useState('');
   const [newRoleRank, setNewRoleRank] = useState(55);
   const [newRoleDesc, setNewRoleDesc] = useState('');
 
-  // New Org Group form
-  const [newGroupCode, setNewGroupCode] = useState('');
-  const [newGroupName, setNewGroupName] = useState('');
-  const [newGroupLevel, setNewGroupLevel] = useState<OrgGroupLevel>('department');
-  const [newGroupParentId, setNewGroupParentId] = useState<string>('');
-  const [newGroupDesc, setNewGroupDesc] = useState('');
+  // New Position -> Role mapping form
+  const [mapPosId, setMapPosId] = useState('');
+  const [mapPosRoleId, setMapPosRoleId] = useState(roles[0]?.id ?? 'Staff');
 
-  // New Position form
-  const [newPosCode, setNewPosCode] = useState('');
-  const [newPosTitle, setNewPosTitle] = useState('');
-  const [newPosRank, setNewPosRank] = useState(50);
-  const [newPosGroupId, setNewPosGroupId] = useState('');
-  const [newPosRoleId, setNewPosRoleId] = useState('');
-
-  // New Org Member form
-  const [newMemberName, setNewMemberName] = useState('');
-  const [newMemberEmail, setNewMemberEmail] = useState('');
-  const [newMemberRoleId, setNewMemberRoleId] = useState(roles[1]?.id ?? roles[0]?.id ?? 'Staff');
-  const [newMemberGroupId, setNewMemberGroupId] = useState('');
-  const [newMemberPosId, setNewMemberPosId] = useState('');
+  // New Org Group -> Role mapping form
+  const [mapGroupId, setMapGroupId] = useState('');
+  const [mapGroupRoleId, setMapGroupRoleId] = useState(roles[0]?.id ?? 'Staff');
+  const [mapGroupCascade, setMapGroupCascade] = useState(true);
 
   // Effective ACL Simulator
   const [simActorMode, setSimActorMode] = useState<'member' | 'custom'>(
-    orgMembers.length > 0 ? 'member' : 'custom'
+    appUserMembers.length > 0 ? 'member' : 'custom'
   );
-  const [simMemberId, setSimMemberId] = useState<string>(orgMembers[0]?.id ?? '');
+  const [simMemberId, setSimMemberId] = useState<string>(appUserMembers[0]?.user.id ?? '');
   const [simCustomRoleId, setSimCustomRoleId] = useState<string>(roles[0]?.id ?? 'Staff');
   const [simCustomGroupId, setSimCustomGroupId] = useState<string>(orgGroups[0]?.id ?? '');
   const [simCustomPosId, setSimCustomPosId] = useState<string>(positions[0]?.id ?? '');
@@ -109,13 +142,16 @@ export const AclTab: React.FC<AclTabProps> = ({ workspace, onUpdateWorkspace }) 
     if (!roles.some((r) => r.id === selectedRole)) {
       setSelectedRole(roles[0]?.id ?? 'Admin');
     }
-    if (!roles.some((r) => r.id === newMemberRoleId)) {
-      setNewMemberRoleId(roles[0]?.id ?? 'Staff');
-    }
     if (!roles.some((r) => r.id === simCustomRoleId)) {
       setSimCustomRoleId(roles[0]?.id ?? 'Staff');
     }
-  }, [roles, selectedRole, newMemberRoleId, simCustomRoleId]);
+    if (!roles.some((r) => r.id === mapPosRoleId)) {
+      setMapPosRoleId(roles[0]?.id ?? 'Staff');
+    }
+    if (!roles.some((r) => r.id === mapGroupRoleId)) {
+      setMapGroupRoleId(roles[0]?.id ?? 'Staff');
+    }
+  }, [roles, selectedRole, simCustomRoleId, mapPosRoleId, mapGroupRoleId]);
 
   useEffect(() => {
     if (!workspace.collections.some((c) => c.id === simCollectionId)) {
@@ -124,10 +160,13 @@ export const AclTab: React.FC<AclTabProps> = ({ workspace, onUpdateWorkspace }) 
   }, [workspace.collections, simCollectionId]);
 
   useEffect(() => {
-    if (orgMembers.length > 0 && !orgMembers.some((m) => m.id === simMemberId)) {
-      setSimMemberId(orgMembers[0].id);
+    if (
+      appUserMembers.length > 0 &&
+      !appUserMembers.some((row) => row.user.id === simMemberId)
+    ) {
+      setSimMemberId(appUserMembers[0].user.id);
     }
-  }, [orgMembers, simMemberId]);
+  }, [appUserMembers, simMemberId]);
 
   // ============================================================================
   // Role CRUD & Base Collection ACL
@@ -203,9 +242,7 @@ export const AclTab: React.FC<AclTabProps> = ({ workspace, onUpdateWorkspace }) 
       ...workspace,
       roles: roles.filter((r) => r.id !== roleId),
       acl: nextAcl,
-      orgMembers: orgMembers.map((m) =>
-        m.roleId === roleId ? { ...m, roleId: fallbackRoleId } : m
-      ),
+      roleMappings: roleMappings.filter((m) => m.roleId !== roleId),
       aclPolicies: aclPolicies.map((p) => ({
         ...p,
         roleIds: p.roleIds.filter((id) => id !== roleId),
@@ -245,7 +282,7 @@ export const AclTab: React.FC<AclTabProps> = ({ workspace, onUpdateWorkspace }) 
   };
 
   // ============================================================================
-  // Cascading Org Groups, Positions & Members CRUD
+  // Org Groups Path Lookup (Directory managed in Centralize Config -> App User Directory)
   // ============================================================================
 
   const sortedOrgGroups = useMemo(() => {
@@ -264,178 +301,111 @@ export const AclTab: React.FC<AclTabProps> = ({ workspace, onUpdateWorkspace }) 
     };
   }, [orgGroups, workspace]);
 
-  const filteredOrgGroups = useMemo(() => {
-    const q = orgSearch.trim().toLowerCase();
-    if (!q) return sortedOrgGroups.list;
-    return sortedOrgGroups.list.filter(
-      (g) =>
-        g.name.toLowerCase().includes(q) ||
-        g.code.toLowerCase().includes(q) ||
-        g.level.toLowerCase().includes(q) ||
-        (sortedOrgGroups.pathLabelMap.get(g.id) ?? '').toLowerCase().includes(q)
-    );
-  }, [sortedOrgGroups, orgSearch]);
+  // ============================================================================
+  // Workspace Role Mappings (App User -> Role, Position -> Role, Org Group -> Role)
+  // ============================================================================
 
-  const filteredPositions = useMemo(() => {
-    const q = orgSearch.trim().toLowerCase();
-    const sorted = [...positions].sort((a, b) => b.levelRank - a.levelRank);
-    if (!q) return sorted;
-    return sorted.filter(
-      (p) =>
-        p.title.toLowerCase().includes(q) ||
-        p.code.toLowerCase().includes(q) ||
-        (p.defaultRoleId ?? '').toLowerCase().includes(q)
-    );
-  }, [positions, orgSearch]);
+  const positionRoleRules = useMemo(
+    () => roleMappings.filter((r) => r.targetType === 'position'),
+    [roleMappings]
+  );
 
-  const filteredMembers = useMemo(() => {
-    const q = orgSearch.trim().toLowerCase();
-    if (!q) return orgMembers;
-    return orgMembers.filter(
-      (m) =>
-        m.employeeName.toLowerCase().includes(q) ||
-        (m.email ?? '').toLowerCase().includes(q) ||
-        m.roleId.toLowerCase().includes(q)
-    );
-  }, [orgMembers, orgSearch]);
+  const groupRoleRules = useMemo(
+    () => roleMappings.filter((r) => r.targetType === 'group'),
+    [roleMappings]
+  );
 
-  const handleAddOrgGroup = (e: React.FormEvent) => {
-    e.preventDefault();
-    const name = newGroupName.trim();
-    if (!name) return;
-    const code =
-      newGroupCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '_') ||
-      name.slice(0, 6).toUpperCase().replace(/[^A-Z0-9]/g, '');
-    const group: OrgGroup = {
-      id: `grp_${Date.now()}_${Math.floor(Math.random() * 100)}`,
-      code,
-      name,
-      level: newGroupLevel,
-      parentGroupId: newGroupParentId || null,
-      description: newGroupDesc.trim() || undefined,
-    };
-    onUpdateWorkspace({
-      ...workspace,
-      orgGroups: [...orgGroups, group],
+  const filteredMemberRows = useMemo(() => {
+    const q = memberSearch.trim().toLowerCase();
+    if (!q) return appUserMembers;
+    return appUserMembers.filter(({ user, member }) => {
+      const grp = member.groupId ? sortedOrgGroups.pathLabelMap.get(member.groupId) ?? '' : '';
+      const pos = member.positionId
+        ? positions.find((p) => p.id === member.positionId)?.title ?? ''
+        : '';
+      return (
+        user.name.toLowerCase().includes(q) ||
+        user.email.toLowerCase().includes(q) ||
+        member.roleId.toLowerCase().includes(q) ||
+        grp.toLowerCase().includes(q) ||
+        pos.toLowerCase().includes(q)
+      );
     });
-    setNewGroupCode('');
-    setNewGroupName('');
-    setNewGroupDesc('');
-  };
+  }, [appUserMembers, memberSearch, sortedOrgGroups.pathLabelMap, positions]);
 
-  const handleUpdateOrgGroup = (groupId: string, patch: Partial<OrgGroup>) => {
-    if (patch.parentGroupId) {
-      const descendants = new Set(getDescendantGroupIds(workspace, groupId));
-      if (descendants.has(patch.parentGroupId)) {
-        return; // Prevent cycle
-      }
+  const handleSetUserDirectRole = (userId: string, roleId: string) => {
+    const withoutUser = roleMappings.filter(
+      (r) => !(r.targetType === 'user' && r.targetId === userId)
+    );
+    if (!roleId) {
+      onUpdateWorkspace({
+        ...workspace,
+        roleMappings: withoutUser,
+      });
+      return;
     }
-    onUpdateWorkspace({
-      ...workspace,
-      orgGroups: orgGroups.map((g) => (g.id === groupId ? { ...g, ...patch } : g)),
-    });
-  };
-
-  const handleDeleteOrgGroup = (groupId: string) => {
-    const deleted = orgGroups.find((g) => g.id === groupId);
-    const parentFallback = deleted?.parentGroupId ?? null;
-    onUpdateWorkspace({
-      ...workspace,
-      orgGroups: orgGroups
-        .filter((g) => g.id !== groupId)
-        .map((g) =>
-          g.parentGroupId === groupId ? { ...g, parentGroupId: parentFallback } : g
-        ),
-      positions: positions.map((p) =>
-        p.groupId === groupId ? { ...p, groupId: parentFallback ?? undefined } : p
-      ),
-      orgMembers: orgMembers.map((m) => ({
-        ...m,
-        groupId: m.groupId === groupId ? parentFallback ?? '' : m.groupId,
-        extraGroupIds: (m.extraGroupIds ?? []).filter((id) => id !== groupId),
-      })),
-      aclPolicies: aclPolicies.map((p) => ({
-        ...p,
-        groupIds: p.groupIds.filter((id) => id !== groupId),
-      })),
-    });
-  };
-
-  const handleAddPosition = (e: React.FormEvent) => {
-    e.preventDefault();
-    const title = newPosTitle.trim();
-    if (!title) return;
-    const code =
-      newPosCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '_') ||
-      title.slice(0, 6).toUpperCase().replace(/[^A-Z0-9]/g, '');
-    const pos: OrgPosition = {
-      id: `pos_${Date.now()}_${Math.floor(Math.random() * 100)}`,
-      code,
-      title,
-      levelRank: Math.min(100, Math.max(1, Number(newPosRank) || 50)),
-      groupId: newPosGroupId || undefined,
-      defaultRoleId: newPosRoleId || undefined,
+    const nextRule: RoleAssignmentRule = {
+      id: `rm_usr_${userId}`,
+      targetType: 'user',
+      targetId: userId,
+      roleId,
     };
     onUpdateWorkspace({
       ...workspace,
-      positions: [...positions, pos],
-    });
-    setNewPosCode('');
-    setNewPosTitle('');
-  };
-
-  const handleUpdatePosition = (posId: string, patch: Partial<OrgPosition>) => {
-    onUpdateWorkspace({
-      ...workspace,
-      positions: positions.map((p) => (p.id === posId ? { ...p, ...patch } : p)),
+      roleMappings: [...withoutUser, nextRule],
     });
   };
 
-  const handleDeletePosition = (posId: string) => {
-    onUpdateWorkspace({
-      ...workspace,
-      positions: positions.filter((p) => p.id !== posId),
-      orgMembers: orgMembers.map((m) =>
-        m.positionId === posId ? { ...m, positionId: '' } : m
-      ),
-      aclPolicies: aclPolicies.map((p) => ({
-        ...p,
-        positionIds: p.positionIds.filter((id) => id !== posId),
-      })),
-    });
-  };
-
-  const handleAddMember = (e: React.FormEvent) => {
+  const handleUpsertPositionRole = (e: React.FormEvent) => {
     e.preventDefault();
-    const employeeName = newMemberName.trim();
-    if (!employeeName) return;
-    const member: OrgMember = {
-      id: `mem_${Date.now()}_${Math.floor(Math.random() * 100)}`,
-      employeeName,
-      email: newMemberEmail.trim() || undefined,
-      roleId: newMemberRoleId || roles[0]?.id || 'Staff',
-      groupId: newMemberGroupId || orgGroups[0]?.id || '',
-      positionId: newMemberPosId || positions[0]?.id || '',
+    if (!mapPosId || !mapPosRoleId) return;
+    const withoutPos = roleMappings.filter(
+      (r) => !(r.targetType === 'position' && r.targetId === mapPosId)
+    );
+    const nextRule: RoleAssignmentRule = {
+      id: `rm_pos_${mapPosId}`,
+      targetType: 'position',
+      targetId: mapPosId,
+      roleId: mapPosRoleId,
     };
     onUpdateWorkspace({
       ...workspace,
-      orgMembers: [...orgMembers, member],
+      roleMappings: [...withoutPos, nextRule],
     });
-    setNewMemberName('');
-    setNewMemberEmail('');
+    setMapPosId('');
   };
 
-  const handleUpdateMember = (memberId: string, patch: Partial<OrgMember>) => {
+  const handleUpsertGroupRole = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mapGroupId || !mapGroupRoleId) return;
+    const withoutGrp = roleMappings.filter(
+      (r) => !(r.targetType === 'group' && r.targetId === mapGroupId)
+    );
+    const nextRule: RoleAssignmentRule = {
+      id: `rm_grp_${mapGroupId}`,
+      targetType: 'group',
+      targetId: mapGroupId,
+      roleId: mapGroupRoleId,
+      cascadeChildGroups: mapGroupCascade,
+    };
     onUpdateWorkspace({
       ...workspace,
-      orgMembers: orgMembers.map((m) => (m.id === memberId ? { ...m, ...patch } : m)),
+      roleMappings: [...withoutGrp, nextRule],
+    });
+    setMapGroupId('');
+  };
+
+  const handleUpdateRoleMapping = (ruleId: string, patch: Partial<RoleAssignmentRule>) => {
+    onUpdateWorkspace({
+      ...workspace,
+      roleMappings: roleMappings.map((r) => (r.id === ruleId ? { ...r, ...patch } : r)),
     });
   };
 
-  const handleDeleteMember = (memberId: string) => {
+  const handleDeleteRoleMapping = (ruleId: string) => {
     onUpdateWorkspace({
       ...workspace,
-      orgMembers: orgMembers.filter((m) => m.id !== memberId),
+      roleMappings: roleMappings.filter((r) => r.id !== ruleId),
     });
   };
 
@@ -497,14 +467,14 @@ export const AclTab: React.FC<AclTabProps> = ({ workspace, onUpdateWorkspace }) 
 
   const simulatedActor: ActorContext = useMemo(() => {
     if (simActorMode === 'member') {
-      const m = orgMembers.find((x) => x.id === simMemberId);
-      if (m) {
+      const match = appUserMembers.find((row) => row.user.id === simMemberId)?.member;
+      if (match) {
         return {
-          roleId: m.roleId,
-          memberId: m.id,
-          employeeName: m.employeeName,
-          groupId: m.groupId,
-          positionId: m.positionId,
+          roleId: match.roleId,
+          memberId: match.id,
+          employeeName: match.employeeName,
+          groupId: match.groupId || undefined,
+          positionId: match.positionId || undefined,
         };
       }
     }
@@ -513,7 +483,7 @@ export const AclTab: React.FC<AclTabProps> = ({ workspace, onUpdateWorkspace }) 
       groupId: simCustomGroupId || undefined,
       positionId: simCustomPosId || undefined,
     };
-  }, [simActorMode, simMemberId, orgMembers, simCustomRoleId, simCustomGroupId, simCustomPosId]);
+  }, [simActorMode, simMemberId, appUserMembers, simCustomRoleId, simCustomGroupId, simCustomPosId]);
 
   const simulatedEffectiveAcl = useMemo(() => {
     if (!simCollectionId) return null;
@@ -581,9 +551,9 @@ export const AclTab: React.FC<AclTabProps> = ({ workspace, onUpdateWorkspace }) 
                   icon: Shield,
                 },
                 {
-                  id: 'org_structure',
-                  label: `Org Groups, Jabatan & Members (${orgGroups.length}/${positions.length}/${orgMembers.length})`,
-                  icon: FolderTree,
+                  id: 'members',
+                  label: `Members (${roleMappings.length})`,
+                  icon: Users,
                 },
                 {
                   id: 'scoped_policies',
@@ -734,7 +704,9 @@ export const AclTab: React.FC<AclTabProps> = ({ workspace, onUpdateWorkspace }) 
                     </tr>
                   ) : (
                     filteredRoles.map((r) => {
-                      const memberCount = orgMembers.filter((m) => m.roleId === r.id).length;
+                      const memberCount = appUserMembers.filter(
+                        (row) => row.member.roleId === r.id
+                      ).length;
                       const policyCount = aclPolicies.filter((p) =>
                         p.roleIds.includes(r.id)
                       ).length;
@@ -991,186 +963,219 @@ export const AclTab: React.FC<AclTabProps> = ({ workspace, onUpdateWorkspace }) 
           </div>
         )}
 
-        {/* SECTION 3: Org Groups, Jabatan & Members (Broken into Focused Sub-Tabs) */}
-        {subTab === 'org_structure' && (
-          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-            {/* Inner Sub-Tab Bar */}
-            <div className="px-5 py-3 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
-                {(
-                  [
-                    {
-                      id: 'groups',
-                      label: `Org Groups (${orgGroups.length})`,
-                      icon: Building2,
-                    },
-                    {
-                      id: 'positions',
-                      label: `Jabatan (${positions.length})`,
-                      icon: Briefcase,
-                    },
-                    {
-                      id: 'members',
-                      label: `Members (${orgMembers.length})`,
-                      icon: Users,
-                    },
-                  ] as const
-                ).map((tab) => {
-                  const Icon = tab.icon;
-                  const active = orgSubTab === tab.id;
-                  return (
+        {/* SECTION 3: Workspace Role Mappings (App Users, Positions & Org Groups -> Workspace Roles) */}
+        {subTab === 'members' && (
+          <div className="space-y-5">
+            {/* Card 1: Direct App User -> Workspace Role Mapping */}
+            <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <Users className="w-4 h-4 text-blue-600 shrink-0" />
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-900">
+                      Workspace Members — App User Role Mapping ({appUserMembers.length})
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Map global Employees (App Users), Positions, or Org Groups to Roles in{' '}
+                      <strong className="text-slate-700">{workspace.name}</strong>. Priority:
+                      Direct User Override › Position › Org Group › Default ({defaultAppUserRoleId}).
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <div className="relative w-56">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={memberSearch}
+                      onChange={(e) => setMemberSearch(e.target.value)}
+                      placeholder="Filter employees..."
+                      className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-md focus:outline-none focus:bg-white focus:border-blue-500"
+                    />
+                  </div>
+                  {onOpenAppUserDirectory && (
                     <button
-                      key={tab.id}
                       type="button"
-                      onClick={() => {
-                        setOrgSubTab(tab.id);
-                        setOrgSearch('');
-                      }}
-                      className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                        active
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
+                      onClick={onOpenAppUserDirectory}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap shrink-0"
                     >
-                      <Icon className="w-3.5 h-3.5" />
-                      <span>{tab.label}</span>
+                      <span>App User Directory</span>
+                      <ArrowRight className="w-3 h-3" />
                     </button>
-                  );
-                })}
+                  )}
+                </div>
               </div>
 
-              <div className="relative w-64">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={orgSearch}
-                  onChange={(e) => setOrgSearch(e.target.value)}
-                  placeholder={
-                    orgSubTab === 'groups'
-                      ? 'Filter org groups...'
-                      : orgSubTab === 'positions'
-                      ? 'Filter jabatan...'
-                      : 'Filter members...'
-                  }
-                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:border-blue-500"
-                />
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                      <th className="py-2.5 px-4">Employee (App User)</th>
+                      <th className="py-2.5 px-3">Global Org Group</th>
+                      <th className="py-2.5 px-3">Global Position</th>
+                      <th className="py-2.5 px-3">Effective Workspace Role</th>
+                      <th className="py-2.5 px-4">Direct Role Override</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {filteredMemberRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-8 text-center text-slate-400">
+                          {appUserMembers.length === 0
+                            ? 'No App Users registered yet. Manage users and global Employee profiles in Centralize Platform Configuration.'
+                            : `No employees match "${memberSearch}".`}
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredMemberRows.map(({ user, member, resolved }) => {
+                        const directRule = roleMappings.find(
+                          (r) => r.targetType === 'user' && r.targetId === user.id
+                        );
+                        const groupPath = member.groupId
+                          ? sortedOrgGroups.pathLabelMap.get(member.groupId)
+                          : '';
+                        const posTitle = member.positionId
+                          ? positions.find((p) => p.id === member.positionId)?.title
+                          : '';
+                        const sourceBadge =
+                          resolved.source === 'user'
+                            ? { label: 'Direct User', cls: 'bg-blue-50 text-blue-700 border-blue-200' }
+                            : resolved.source === 'position'
+                            ? { label: 'Via Position', cls: 'bg-amber-50 text-amber-800 border-amber-200' }
+                            : resolved.source === 'group'
+                            ? { label: 'Via Org Group', cls: 'bg-indigo-50 text-indigo-700 border-indigo-200' }
+                            : { label: 'Default', cls: 'bg-slate-100 text-slate-600 border-slate-200' };
+
+                        return (
+                          <tr key={user.id} className="hover:bg-slate-50/60">
+                            <td className="py-2.5 px-4">
+                              <div className="font-medium text-slate-900">{user.name}</div>
+                              <div className="text-[11px] font-mono text-slate-400">
+                                {user.email}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-700">
+                              {groupPath ? (
+                                <span className="inline-block max-w-[240px] truncate" title={groupPath}>
+                                  {groupPath}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400 italic">Unassigned</span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-700">
+                              {posTitle ? (
+                                <span>{posTitle}</span>
+                              ) : (
+                                <span className="text-slate-400 italic">Unassigned</span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <div className="inline-flex items-center gap-1.5">
+                                <span className="font-semibold text-slate-900">
+                                  {roles.find((r) => r.id === resolved.roleId)?.name ?? resolved.roleId}
+                                </span>
+                                <span
+                                  className={`px-1.5 py-0.5 text-[10px] font-medium border rounded ${sourceBadge.cls}`}
+                                >
+                                  {sourceBadge.label}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-4">
+                              <select
+                                value={directRule?.roleId ?? ''}
+                                onChange={(e) => handleSetUserDirectRole(user.id, e.target.value)}
+                                className="w-56 px-2 py-1 text-xs border border-slate-200 rounded bg-white"
+                              >
+                                <option value="">
+                                  Auto (Inherit Position / Group / {defaultAppUserRoleId})
+                                </option>
+                                {roles.map((r) => (
+                                  <option key={r.id} value={r.id}>
+                                    {r.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
               </div>
             </div>
 
-            {/* ORG SUB-TAB 1: Org Groups */}
-            {orgSubTab === 'groups' && (
-              <div>
-                <div className="px-5 py-3 border-b border-slate-100">
-                  <h2 className="text-sm font-semibold text-slate-900">
-                    Cascading Organization Groups (Entity › Division › Department › Team › Unit)
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Nest groups inside parent groups so ACL rules and Human Approval gates can target any branch and cascade down to child units.
-                  </p>
+            {/* Card 2 & 3: Position -> Role & Org Group -> Role Mappings */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+              {/* Assign Position (Jabatan) -> Workspace Role */}
+              <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-200 flex items-center gap-2.5">
+                  <Briefcase className="w-4 h-4 text-amber-600 shrink-0" />
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      Position → Workspace Role ({positionRoleRules.length})
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Assign a global Position so any employee holding that Position automatically receives the selected Role in this workspace.
+                    </p>
+                  </div>
                 </div>
 
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                        <th className="py-2.5 px-4">Hierarchy Path</th>
-                        <th className="py-2.5 px-3">Code</th>
-                        <th className="py-2.5 px-3">Group Name</th>
-                        <th className="py-2.5 px-3">Level</th>
-                        <th className="py-2.5 px-3">Parent Group</th>
-                        <th className="py-2.5 px-4 text-right">Actions</th>
+                        <th className="py-2 px-4">Global Position</th>
+                        <th className="py-2 px-3">Assigned Role</th>
+                        <th className="py-2 px-4 text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-xs">
-                      {filteredOrgGroups.length === 0 ? (
+                      {positionRoleRules.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="py-8 text-center text-slate-400">
-                            No org groups found. Add an Entity, Division, or Department below.
+                          <td colSpan={3} className="py-6 text-center text-slate-400">
+                            No Position-to-Role rules yet. Assign one below.
                           </td>
                         </tr>
                       ) : (
-                        filteredOrgGroups.map((g) => {
-                          const depth = sortedOrgGroups.depthMap.get(g.id) ?? 0;
-                          const descendants = new Set(getDescendantGroupIds(workspace, g.id));
+                        positionRoleRules.map((rule) => {
+                          const pos = positions.find((p) => p.id === rule.targetId);
                           return (
-                            <tr key={g.id} className="hover:bg-slate-50/60">
+                            <tr key={rule.id} className="hover:bg-slate-50/60">
                               <td className="py-2.5 px-4">
-                                <div
-                                  className="font-medium text-slate-800 flex items-center gap-1.5"
-                                  style={{ paddingLeft: `${depth * 14}px` }}
-                                >
-                                  {depth > 0 && <span className="text-slate-400 font-mono">└─</span>}
-                                  <span>{g.name}</span>
+                                <div className="font-medium text-slate-900">
+                                  {pos ? `${pos.title} (L${pos.levelRank})` : rule.targetId}
                                 </div>
-                                <div className="text-[11px] font-mono text-slate-400 truncate max-w-[300px]">
-                                  {sortedOrgGroups.pathLabelMap.get(g.id)}
-                                </div>
-                              </td>
-                              <td className="py-2.5 px-3">
-                                <input
-                                  type="text"
-                                  value={g.code}
-                                  onChange={(e) =>
-                                    handleUpdateOrgGroup(g.id, {
-                                      code: e.target.value.toUpperCase(),
-                                    })
-                                  }
-                                  className="w-24 px-2 py-1 text-xs font-mono border border-slate-200 rounded bg-white"
-                                />
-                              </td>
-                              <td className="py-2.5 px-3">
-                                <input
-                                  type="text"
-                                  value={g.name}
-                                  onChange={(e) =>
-                                    handleUpdateOrgGroup(g.id, { name: e.target.value })
-                                  }
-                                  className="w-44 px-2 py-1 text-xs border border-slate-200 rounded bg-white"
-                                />
+                                {pos?.code && (
+                                  <div className="text-[10px] font-mono text-slate-400">
+                                    {pos.code}
+                                  </div>
+                                )}
                               </td>
                               <td className="py-2.5 px-3">
                                 <select
-                                  value={g.level}
+                                  value={rule.roleId}
                                   onChange={(e) =>
-                                    handleUpdateOrgGroup(g.id, {
-                                      level: e.target.value as OrgGroupLevel,
-                                    })
+                                    handleUpdateRoleMapping(rule.id, { roleId: e.target.value })
                                   }
                                   className="px-2 py-1 text-xs border border-slate-200 rounded bg-white"
                                 >
-                                  {GROUP_LEVELS.map((lv) => (
-                                    <option key={lv.value} value={lv.value}>
-                                      {lv.label}
+                                  {roles.map((r) => (
+                                    <option key={r.id} value={r.id}>
+                                      {r.name}
                                     </option>
                                   ))}
-                                </select>
-                              </td>
-                              <td className="py-2.5 px-3">
-                                <select
-                                  value={g.parentGroupId ?? ''}
-                                  onChange={(e) =>
-                                    handleUpdateOrgGroup(g.id, {
-                                      parentGroupId: e.target.value || null,
-                                    })
-                                  }
-                                  className="w-52 px-2 py-1 text-xs border border-slate-200 rounded bg-white"
-                                >
-                                  <option value="">(Root Entity)</option>
-                                  {sortedOrgGroups.list
-                                    .filter((cand) => !descendants.has(cand.id))
-                                    .map((cand) => (
-                                      <option key={cand.id} value={cand.id}>
-                                        {sortedOrgGroups.pathLabelMap.get(cand.id)}
-                                      </option>
-                                    ))}
                                 </select>
                               </td>
                               <td className="py-2.5 px-4 text-right">
                                 <button
                                   type="button"
-                                  onClick={() => handleDeleteOrgGroup(g.id)}
-                                  className="p-1.5 text-slate-400 hover:text-rose-600 rounded"
-                                  title="Delete group"
+                                  onClick={() => handleDeleteRoleMapping(rule.id)}
+                                  className="p-1 text-slate-400 hover:text-rose-600 rounded"
+                                  title="Remove mapping"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
@@ -1184,56 +1189,169 @@ export const AclTab: React.FC<AclTabProps> = ({ workspace, onUpdateWorkspace }) 
                 </div>
 
                 <form
-                  onSubmit={handleAddOrgGroup}
-                  className="p-4 border-t border-slate-200 bg-slate-50/60 flex flex-wrap items-end gap-2.5"
+                  onSubmit={handleUpsertPositionRole}
+                  className="p-4 border-t border-slate-200 bg-slate-50/60 flex flex-wrap items-end gap-2"
                 >
-                  <div className="w-28">
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">Code</label>
-                    <input
-                      type="text"
-                      value={newGroupCode}
-                      onChange={(e) => setNewGroupCode(e.target.value)}
-                      placeholder="OPS_SUB"
-                      className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded bg-white"
-                    />
-                  </div>
-                  <div className="w-48">
+                  <div className="flex-1 min-w-[160px]">
                     <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Group Name
+                      Global Position
                     </label>
-                    <input
-                      type="text"
-                      required
-                      value={newGroupName}
-                      onChange={(e) => setNewGroupName(e.target.value)}
-                      placeholder="e.g. Logistics Squad"
-                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
-                    />
-                  </div>
-                  <div className="w-36">
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">Level</label>
                     <select
-                      value={newGroupLevel}
-                      onChange={(e) => setNewGroupLevel(e.target.value as OrgGroupLevel)}
+                      required
+                      value={mapPosId}
+                      onChange={(e) => setMapPosId(e.target.value)}
                       className="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white"
                     >
-                      {GROUP_LEVELS.map((lv) => (
-                        <option key={lv.value} value={lv.value}>
-                          {lv.label}
+                      <option value="">Select Position...</option>
+                      {positions.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.title} (L{p.levelRank})
                         </option>
                       ))}
                     </select>
                   </div>
-                  <div className="w-56">
+                  <div className="w-40">
                     <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Parent Group
+                      Workspace Role
                     </label>
                     <select
-                      value={newGroupParentId}
-                      onChange={(e) => setNewGroupParentId(e.target.value)}
+                      value={mapPosRoleId}
+                      onChange={(e) => setMapPosRoleId(e.target.value)}
                       className="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white"
                     >
-                      <option value="">(Root / Top Entity)</option>
+                      {roles.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={!mapPosId}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-amber-600 rounded-md hover:bg-amber-700 disabled:opacity-50 whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Assign Position
+                  </button>
+                </form>
+              </div>
+
+              {/* Assign Org Group (Entity / Division / Department / Team / Unit) -> Workspace Role */}
+              <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-200 flex items-center gap-2.5">
+                  <Building2 className="w-4 h-4 text-indigo-600 shrink-0" />
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      Org Group → Workspace Role ({groupRoleRules.length})
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Assign a Team, Division, Department, or Entity so employees in that branch automatically receive the selected Role.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                        <th className="py-2 px-4">Org Group</th>
+                        <th className="py-2 px-2 text-center">Cascade</th>
+                        <th className="py-2 px-3">Assigned Role</th>
+                        <th className="py-2 px-4 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs">
+                      {groupRoleRules.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="py-6 text-center text-slate-400">
+                            No Org Group-to-Role rules yet. Assign one below.
+                          </td>
+                        </tr>
+                      ) : (
+                        groupRoleRules.map((rule) => {
+                          const grp = orgGroups.find((g) => g.id === rule.targetId);
+                          const pathLabel =
+                            sortedOrgGroups.pathLabelMap.get(rule.targetId) ?? rule.targetId;
+                          return (
+                            <tr key={rule.id} className="hover:bg-slate-50/60">
+                              <td className="py-2.5 px-4">
+                                <div className="font-medium text-slate-900">
+                                  {grp?.name ?? rule.targetId}
+                                  {grp?.level && (
+                                    <span className="ml-1.5 text-[10px] font-mono text-indigo-700 bg-indigo-50 border border-indigo-200 px-1 py-0.5 rounded">
+                                      {grp.level}
+                                    </span>
+                                  )}
+                                </div>
+                                <div
+                                  className="text-[10px] font-mono text-slate-400 truncate max-w-[200px]"
+                                  title={pathLabel}
+                                >
+                                  {pathLabel}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-2 text-center">
+                                <input
+                                  type="checkbox"
+                                  checked={rule.cascadeChildGroups !== false}
+                                  onChange={(e) =>
+                                    handleUpdateRoleMapping(rule.id, {
+                                      cascadeChildGroups: e.target.checked,
+                                    })
+                                  }
+                                  title="Cascade role assignment to child teams/units"
+                                  className="rounded border-slate-300 text-indigo-600"
+                                />
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <select
+                                  value={rule.roleId}
+                                  onChange={(e) =>
+                                    handleUpdateRoleMapping(rule.id, { roleId: e.target.value })
+                                  }
+                                  className="px-2 py-1 text-xs border border-slate-200 rounded bg-white"
+                                >
+                                  {roles.map((r) => (
+                                    <option key={r.id} value={r.id}>
+                                      {r.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="py-2.5 px-4 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteRoleMapping(rule.id)}
+                                  className="p-1 text-slate-400 hover:text-rose-600 rounded"
+                                  title="Remove mapping"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                <form
+                  onSubmit={handleUpsertGroupRole}
+                  className="p-4 border-t border-slate-200 bg-slate-50/60 flex flex-wrap items-end gap-2"
+                >
+                  <div className="flex-1 min-w-[170px]">
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Global Org Group
+                    </label>
+                    <select
+                      required
+                      value={mapGroupId}
+                      onChange={(e) => setMapGroupId(e.target.value)}
+                      className="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white"
+                    >
+                      <option value="">Select Group...</option>
                       {sortedOrgGroups.list.map((g) => (
                         <option key={g.id} value={g.id}>
                           {sortedOrgGroups.pathLabelMap.get(g.id)} ({g.level})
@@ -1241,373 +1359,13 @@ export const AclTab: React.FC<AclTabProps> = ({ workspace, onUpdateWorkspace }) 
                       ))}
                     </select>
                   </div>
-                  <div className="flex-1 min-w-[160px]">
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Description
-                    </label>
-                    <input
-                      type="text"
-                      value={newGroupDesc}
-                      onChange={(e) => setNewGroupDesc(e.target.value)}
-                      placeholder="Optional notes..."
-                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 whitespace-nowrap shrink-0"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Add Group
-                  </button>
-                </form>
-              </div>
-            )}
-
-            {/* ORG SUB-TAB 2: Jabatan / Positions */}
-            {orgSubTab === 'positions' && (
-              <div>
-                <div className="px-5 py-3 border-b border-slate-100">
-                  <h2 className="text-sm font-semibold text-slate-900">
-                    Positions / Jabatan Registry ({positions.length})
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Define structural job titles (e.g. VP Engineering, Finance Controller, Procurement Lead), hierarchy rank, home group, and default role.
-                  </p>
-                </div>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                        <th className="py-2.5 px-4">Code</th>
-                        <th className="py-2.5 px-3">Position Title (Jabatan)</th>
-                        <th className="py-2.5 px-3">Level Rank</th>
-                        <th className="py-2.5 px-3">Home Org Group</th>
-                        <th className="py-2.5 px-3">Default Role</th>
-                        <th className="py-2.5 px-4 text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-xs">
-                      {filteredPositions.length === 0 ? (
-                        <tr>
-                          <td colSpan={6} className="py-8 text-center text-slate-400">
-                            No positions defined yet. Add a Jabatan below.
-                          </td>
-                        </tr>
-                      ) : (
-                        filteredPositions.map((pos) => (
-                          <tr key={pos.id} className="hover:bg-slate-50/60">
-                            <td className="py-2.5 px-4">
-                              <input
-                                type="text"
-                                value={pos.code}
-                                onChange={(e) =>
-                                  handleUpdatePosition(pos.id, {
-                                    code: e.target.value.toUpperCase(),
-                                  })
-                                }
-                                className="w-24 px-2 py-1 text-xs font-mono border border-slate-200 rounded bg-white"
-                              />
-                            </td>
-                            <td className="py-2.5 px-3">
-                              <input
-                                type="text"
-                                value={pos.title}
-                                onChange={(e) =>
-                                  handleUpdatePosition(pos.id, { title: e.target.value })
-                                }
-                                className="w-52 px-2 py-1 text-xs border border-slate-200 rounded bg-white"
-                              />
-                            </td>
-                            <td className="py-2.5 px-3">
-                              <input
-                                type="number"
-                                min={1}
-                                max={100}
-                                value={pos.levelRank}
-                                onChange={(e) =>
-                                  handleUpdatePosition(pos.id, {
-                                    levelRank: Number(e.target.value) || 50,
-                                  })
-                                }
-                                className="w-16 px-2 py-1 text-xs font-mono tabular-nums border border-slate-200 rounded bg-white"
-                              />
-                            </td>
-                            <td className="py-2.5 px-3">
-                              <select
-                                value={pos.groupId ?? ''}
-                                onChange={(e) =>
-                                  handleUpdatePosition(pos.id, {
-                                    groupId: e.target.value || undefined,
-                                  })
-                                }
-                                className="w-52 px-2 py-1 text-xs border border-slate-200 rounded bg-white"
-                              >
-                                <option value="">Global / Unbound</option>
-                                {sortedOrgGroups.list.map((g) => (
-                                  <option key={g.id} value={g.id}>
-                                    {sortedOrgGroups.pathLabelMap.get(g.id)}
-                                  </option>
-                                ))}
-                              </select>
-                            </td>
-                            <td className="py-2.5 px-3">
-                              <select
-                                value={pos.defaultRoleId ?? ''}
-                                onChange={(e) =>
-                                  handleUpdatePosition(pos.id, {
-                                    defaultRoleId: e.target.value || undefined,
-                                  })
-                                }
-                                className="w-36 px-2 py-1 text-xs border border-slate-200 rounded bg-white"
-                              >
-                                <option value="">None</option>
-                                {roles.map((r) => (
-                                  <option key={r.id} value={r.id}>
-                                    {r.name}
-                                  </option>
-                                ))}
-                              </select>
-                            </td>
-                            <td className="py-2.5 px-4 text-right">
-                              <button
-                                type="button"
-                                onClick={() => handleDeletePosition(pos.id)}
-                                className="p-1.5 text-slate-400 hover:text-rose-600 rounded"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-
-                <form
-                  onSubmit={handleAddPosition}
-                  className="p-4 border-t border-slate-200 bg-slate-50/60 flex flex-wrap items-end gap-2.5"
-                >
-                  <div className="w-28">
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">Code</label>
-                    <input
-                      type="text"
-                      value={newPosCode}
-                      onChange={(e) => setNewPosCode(e.target.value)}
-                      placeholder="DIR_OPS"
-                      className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded bg-white"
-                    />
-                  </div>
-                  <div className="w-48">
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Position Title
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={newPosTitle}
-                      onChange={(e) => setNewPosTitle(e.target.value)}
-                      placeholder="e.g. Ops Supervisor"
-                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
-                    />
-                  </div>
-                  <div className="w-24">
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Level Rank
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={100}
-                      value={newPosRank}
-                      onChange={(e) => setNewPosRank(Number(e.target.value))}
-                      className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums border border-slate-300 rounded bg-white"
-                    />
-                  </div>
-                  <div className="w-48">
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Org Group
-                    </label>
-                    <select
-                      value={newPosGroupId}
-                      onChange={(e) => setNewPosGroupId(e.target.value)}
-                      className="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white"
-                    >
-                      <option value="">Global / Any</option>
-                      {sortedOrgGroups.list.map((g) => (
-                        <option key={g.id} value={g.id}>
-                          {sortedOrgGroups.pathLabelMap.get(g.id)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="w-40">
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Default Role
-                    </label>
-                    <select
-                      value={newPosRoleId}
-                      onChange={(e) => setNewPosRoleId(e.target.value)}
-                      className="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white"
-                    >
-                      <option value="">None</option>
-                      {roles.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <button
-                    type="submit"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-amber-600 rounded-md hover:bg-amber-700 whitespace-nowrap shrink-0"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Add Jabatan
-                  </button>
-                </form>
-              </div>
-            )}
-
-            {/* ORG SUB-TAB 3: Members */}
-            {orgSubTab === 'members' && (
-              <div>
-                <div className="px-5 py-3 border-b border-slate-100">
-                  <h2 className="text-sm font-semibold text-slate-900">
-                    Org Members &amp; Actor Assignments ({orgMembers.length})
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Assign employees to Role + Primary Org Group + Jabatan so you can simulate them directly in App Runtime &amp; Approval Gates.
-                  </p>
-                </div>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                        <th className="py-2.5 px-4">Employee</th>
-                        <th className="py-2.5 px-3">Email</th>
-                        <th className="py-2.5 px-3">Role</th>
-                        <th className="py-2.5 px-3">Primary Org Group</th>
-                        <th className="py-2.5 px-3">Position / Jabatan</th>
-                        <th className="py-2.5 px-4 text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-xs">
-                      {filteredMembers.length === 0 ? (
-                        <tr>
-                          <td colSpan={6} className="py-8 text-center text-slate-400">
-                            No members found. Add an employee assignment below.
-                          </td>
-                        </tr>
-                      ) : (
-                        filteredMembers.map((mem) => (
-                          <tr key={mem.id} className="hover:bg-slate-50/60">
-                            <td className="py-2.5 px-4 font-medium text-slate-900">
-                              {mem.employeeName}
-                            </td>
-                            <td className="py-2.5 px-3 font-mono text-slate-500">
-                              {mem.email || '—'}
-                            </td>
-                            <td className="py-2.5 px-3">
-                              <select
-                                value={mem.roleId}
-                                onChange={(e) =>
-                                  handleUpdateMember(mem.id, { roleId: e.target.value })
-                                }
-                                className="px-2 py-1 text-xs border border-slate-200 rounded bg-white"
-                              >
-                                {roles.map((r) => (
-                                  <option key={r.id} value={r.id}>
-                                    {r.name}
-                                  </option>
-                                ))}
-                              </select>
-                            </td>
-                            <td className="py-2.5 px-3">
-                              <select
-                                value={mem.groupId}
-                                onChange={(e) =>
-                                  handleUpdateMember(mem.id, { groupId: e.target.value })
-                                }
-                                className="w-56 px-2 py-1 text-xs border border-slate-200 rounded bg-white"
-                              >
-                                <option value="">None</option>
-                                {sortedOrgGroups.list.map((g) => (
-                                  <option key={g.id} value={g.id}>
-                                    {sortedOrgGroups.pathLabelMap.get(g.id)}
-                                  </option>
-                                ))}
-                              </select>
-                            </td>
-                            <td className="py-2.5 px-3">
-                              <select
-                                value={mem.positionId}
-                                onChange={(e) =>
-                                  handleUpdateMember(mem.id, { positionId: e.target.value })
-                                }
-                                className="w-48 px-2 py-1 text-xs border border-slate-200 rounded bg-white"
-                              >
-                                <option value="">None</option>
-                                {positions.map((p) => (
-                                  <option key={p.id} value={p.id}>
-                                    {p.title} (L{p.levelRank})
-                                  </option>
-                                ))}
-                              </select>
-                            </td>
-                            <td className="py-2.5 px-4 text-right">
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteMember(mem.id)}
-                                className="p-1.5 text-slate-400 hover:text-rose-600 rounded"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-
-                <form
-                  onSubmit={handleAddMember}
-                  className="p-4 border-t border-slate-200 bg-slate-50/60 flex flex-wrap items-end gap-2.5"
-                >
-                  <div className="w-44">
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Employee Name
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={newMemberName}
-                      onChange={(e) => setNewMemberName(e.target.value)}
-                      placeholder="e.g. Budi Santoso"
-                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
-                    />
-                  </div>
-                  <div className="w-44">
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Email
-                    </label>
-                    <input
-                      type="email"
-                      value={newMemberEmail}
-                      onChange={(e) => setNewMemberEmail(e.target.value)}
-                      placeholder="budi@acme.io"
-                      className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded bg-white"
-                    />
-                  </div>
                   <div className="w-36">
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">Role</label>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Workspace Role
+                    </label>
                     <select
-                      value={newMemberRoleId}
-                      onChange={(e) => setNewMemberRoleId(e.target.value)}
+                      value={mapGroupRoleId}
+                      onChange={(e) => setMapGroupRoleId(e.target.value)}
                       className="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white"
                     >
                       {roles.map((r) => (
@@ -1617,50 +1375,26 @@ export const AclTab: React.FC<AclTabProps> = ({ workspace, onUpdateWorkspace }) 
                       ))}
                     </select>
                   </div>
-                  <div className="w-52">
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Org Group
-                    </label>
-                    <select
-                      value={newMemberGroupId}
-                      onChange={(e) => setNewMemberGroupId(e.target.value)}
-                      className="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white"
-                    >
-                      <option value="">Select Group...</option>
-                      {sortedOrgGroups.list.map((g) => (
-                        <option key={g.id} value={g.id}>
-                          {sortedOrgGroups.pathLabelMap.get(g.id)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="w-44">
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Position / Jabatan
-                    </label>
-                    <select
-                      value={newMemberPosId}
-                      onChange={(e) => setNewMemberPosId(e.target.value)}
-                      className="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white"
-                    >
-                      <option value="">Select Position...</option>
-                      {positions.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.title}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 pb-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={mapGroupCascade}
+                      onChange={(e) => setMapGroupCascade(e.target.checked)}
+                      className="rounded border-slate-300 text-indigo-600"
+                    />
+                    <span>Cascade</span>
+                  </label>
                   <button
                     type="submit"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-emerald-600 rounded-md hover:bg-emerald-700 whitespace-nowrap shrink-0"
+                    disabled={!mapGroupId}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:opacity-50 whitespace-nowrap shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    Add Member
+                    Assign Group
                   </button>
                 </form>
               </div>
-            )}
+            </div>
           </div>
         )}
 
@@ -1675,7 +1409,7 @@ export const AclTab: React.FC<AclTabProps> = ({ workspace, onUpdateWorkspace }) 
                     <Layers className="w-4 h-4 text-blue-600" />
                     <div>
                       <h2 className="text-sm font-semibold text-slate-900">
-                        Combined Role + Org Group + Jabatan ACL Policies
+                        Combined Role + Org Group + Position ACL Policies
                       </h2>
                       <p className="text-xs text-slate-500">
                         Combine Role, Cascading Group hierarchy, and Position to enforce dynamic
@@ -1683,14 +1417,26 @@ export const AclTab: React.FC<AclTabProps> = ({ workspace, onUpdateWorkspace }) 
                       </p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleAddPolicy}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 whitespace-nowrap shrink-0"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    New Scoped Policy
-                  </button>
+                  <div className="flex items-center gap-2">
+                    {onOpenAppUserDirectory && (
+                      <button
+                        type="button"
+                        onClick={onOpenAppUserDirectory}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap shrink-0"
+                      >
+                        <span>App User Directory</span>
+                        <ArrowRight className="w-3 h-3" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleAddPolicy}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 whitespace-nowrap shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      New Scoped Policy
+                    </button>
+                  </div>
                 </div>
 
                 {aclPolicies.length === 0 ? (
@@ -1854,7 +1600,7 @@ export const AclTab: React.FC<AclTabProps> = ({ workspace, onUpdateWorkspace }) 
 
                             <div className="p-2.5 rounded border border-slate-200 bg-slate-50/50 space-y-1.5">
                               <div className="font-semibold text-slate-600">
-                                Match Jabatan ({pol.positionIds.length === 0 ? 'Any' : pol.positionIds.length})
+                                Match Position ({pol.positionIds.length === 0 ? 'Any' : pol.positionIds.length})
                               </div>
                               <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto">
                                 {positions.map((pos) => {
@@ -2013,17 +1759,20 @@ export const AclTab: React.FC<AclTabProps> = ({ workspace, onUpdateWorkspace }) 
                 {simActorMode === 'member' ? (
                   <div>
                     <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Simulated Employee
+                      Simulated App User
                     </label>
                     <select
                       value={simMemberId}
                       onChange={(e) => setSimMemberId(e.target.value)}
                       className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
                     >
-                      {orgMembers.length === 0 && <option value="">No org members</option>}
-                      {orgMembers.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.employeeName} ({m.roleId}) · {getGroupPathLabel(workspace, m.groupId)}
+                      {appUserMembers.length === 0 && (
+                        <option value="">No App Users registered</option>
+                      )}
+                      {appUserMembers.map(({ member }) => (
+                        <option key={member.id} value={member.id}>
+                          {member.employeeName} ({member.roleId})
+                          {member.groupId ? ` · ${getGroupPathLabel(workspace, member.groupId)}` : ''}
                         </option>
                       ))}
                     </select>
@@ -2065,7 +1814,7 @@ export const AclTab: React.FC<AclTabProps> = ({ workspace, onUpdateWorkspace }) 
                     </div>
                     <div>
                       <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                        Jabatan
+                        Position
                       </label>
                       <select
                         value={simCustomPosId}
@@ -2177,7 +1926,7 @@ export const AclTab: React.FC<AclTabProps> = ({ workspace, onUpdateWorkspace }) 
                           Role: {item.assigneeRole}
                           {item.assigneeGroupName ? ` · Group: ${item.assigneeGroupName}` : ''}
                           {item.assigneePositionTitle
-                            ? ` · Jabatan: ${item.assigneePositionTitle}`
+                            ? ` · Position: ${item.assigneePositionTitle}`
                             : ''}
                         </div>
                         <div className="text-[10px]">{item.alignment.note}</div>

@@ -395,7 +395,7 @@ export const VersioningTab: React.FC<VersioningTabProps> = ({
                     <div className="flex flex-wrap items-center gap-2 text-[11px] text-amber-800 font-mono">
                       {workingDiff.items.slice(0, 4).map((d, i) => (
                         <span key={i}>
-                          [{d.action}] {d.section}: {d.target}
+                          [{d.action}] {d.section.toLowerCase() === 'jabatan' ? 'Position' : d.section}: {d.target}
                         </span>
                       ))}
                       {workingDiff.items.length > 4 && (
@@ -615,7 +615,9 @@ export const VersioningTab: React.FC<VersioningTabProps> = ({
                                 {d.action}
                               </span>
                               <div className="min-w-0">
-                                <span className="font-medium text-slate-700">{d.section}</span>
+                                <span className="font-medium text-slate-700">
+                                  {d.section.toLowerCase() === 'jabatan' ? 'Position' : d.section}
+                                </span>
                                 <span className="text-slate-400 mx-1">/</span>
                                 <span className="text-slate-900">{d.detail}</span>
                               </div>

@@ -8,6 +8,7 @@ import {
   Database,
   DollarSign,
   FileCode2,
+  FileUp,
   Hash,
   Link2,
   List,
@@ -62,6 +63,7 @@ const FIELD_TYPE_META: Array<{
   { type: 'enum', label: 'enum (Options)', group: 'Logic', icon: List, badgeClass: 'bg-purple-50 text-purple-700 border-purple-200' },
   { type: 'json', label: 'json (Structured)', group: 'Data', icon: FileCode2, badgeClass: 'bg-zinc-100 text-zinc-700 border-zinc-200' },
   { type: 'relation', label: 'relation (Foreign Key)', group: 'Data', icon: Link2, badgeClass: 'bg-blue-50 text-blue-700 border-blue-200' },
+  { type: 'binary', label: 'binary (RustFS File)', group: 'Data', icon: FileUp, badgeClass: 'bg-cyan-50 text-cyan-700 border-cyan-200' },
 ];
 
 function getFieldMeta(type: FieldType) {
@@ -791,7 +793,7 @@ export const DataModelerTab: React.FC<DataModelerTabProps> = ({
                     Schema Fields ({activeCollection.fields.length})
                   </h3>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    Supports 12 typed fields, dynamic default values (e.g.{' '}
+                    Supports 13 typed fields (including RustFS binary files), dynamic default values (e.g.{' '}
                     <code className="font-mono text-slate-700">{'{{now}}'}</code>), constraints, and
                     custom ordering.
                   </p>
@@ -1073,6 +1075,10 @@ export const DataModelerTab: React.FC<DataModelerTabProps> = ({
                         onChange={(e) => setFieldDefault(e.target.value)}
                         className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white font-mono"
                       />
+                    ) : fieldType === 'binary' ? (
+                      <div className="px-2.5 py-1.5 text-[11px] font-mono text-cyan-800 bg-cyan-50 border border-cyan-200 rounded">
+                        Uploaded to RustFS S3 object storage
+                      </div>
                     ) : fieldType === 'relation' ? (
                       <select
                         value={fieldDefault}
@@ -1682,6 +1688,10 @@ const FieldEditorDrawer: React.FC<FieldEditorDrawerProps> = ({
                 placeholder='{"key": "value"}'
                 className="w-full p-2.5 text-xs border border-slate-300 rounded-md font-mono"
               />
+            ) : type === 'binary' ? (
+              <div className="px-3 py-2 text-xs font-mono text-cyan-800 bg-cyan-50 border border-cyan-200 rounded-md">
+                Binary objects are uploaded via form input and persisted in RustFS S3 storage.
+              </div>
             ) : (
               <input
                 type={type === 'number' || type === 'currency' ? 'number' : 'text'}

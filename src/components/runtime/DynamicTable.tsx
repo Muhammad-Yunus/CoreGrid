@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowUpDown,
   Download,
+  FileDown,
   Lock,
   Pencil,
   Plus,
@@ -15,8 +16,10 @@ import {
   getEffectiveACL,
   resolveRelationLabel,
 } from '../../engine/coreEngine';
+import { downloadAuthenticatedBinary } from '../../lib/authClient';
 import {
   ActorContext,
+  BinaryObjectRef,
   CoreGridRecord,
   CoreGridWorkspace,
   PageBlock,
@@ -80,10 +83,13 @@ export const DynamicTable: React.FC<DynamicTableProps> = ({
       const q = search.trim().toLowerCase();
       filtered = filtered.filter((rec) =>
         visibleFields.some((f) => {
+          const rawVal = rec[f.name];
           const rendered =
             f.type === 'relation'
-              ? resolveRelationLabel(workspace, collection.id, f.name, rec[f.name])
-              : String(rec[f.name] ?? '');
+              ? resolveRelationLabel(workspace, collection.id, f.name, rawVal)
+              : f.type === 'binary' && rawVal && typeof rawVal === 'object' && 'fileName' in rawVal
+              ? String((rawVal as BinaryObjectRef).fileName)
+              : String(rawVal ?? '');
           return rendered.toLowerCase().includes(q);
         })
       );
@@ -152,6 +158,8 @@ export const DynamicTable: React.FC<DynamicTableProps> = ({
         const val =
           f.type === 'relation'
             ? resolveRelationLabel(workspace, collection.id, f.name, raw)
+            : f.type === 'binary' && raw && typeof raw === 'object' && 'fileName' in raw
+            ? `${(raw as BinaryObjectRef).fileName} (${(raw as BinaryObjectRef).objectKey})`
             : f.type === 'json' && typeof raw === 'object' && raw !== null
             ? JSON.stringify(raw)
             : String(raw ?? '');
@@ -394,6 +402,34 @@ export const DynamicTable: React.FC<DynamicTableProps> = ({
                           className="py-2.5 px-4 text-xs font-mono text-slate-700 whitespace-nowrap"
                         >
                           {String(raw)}
+                        </td>
+                      );
+                    }
+                    if (field.type === 'binary') {
+                      const bin =
+                        raw && typeof raw === 'object' && 'objectKey' in (raw as Record<string, unknown>)
+                          ? (raw as BinaryObjectRef)
+                          : null;
+                      return (
+                        <td key={field.name} className="py-2.5 px-4 text-xs whitespace-nowrap">
+                          {bin ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void downloadAuthenticatedBinary(
+                                  bin.url || bin.objectKey,
+                                  bin.fileName
+                                )
+                              }
+                              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded border border-cyan-200 bg-cyan-50 text-cyan-800 hover:bg-cyan-100 font-medium max-w-[200px]"
+                              title={`${bin.fileName} (${bin.sizeBytes} bytes)`}
+                            >
+                              <FileDown className="w-3 h-3 shrink-0" />
+                              <span className="truncate">{bin.fileName}</span>
+                            </button>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
                         </td>
                       );
                     }

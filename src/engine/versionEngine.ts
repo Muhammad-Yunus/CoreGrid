@@ -37,10 +37,17 @@ export function cloneCleanSnapshot(ws: CoreGridWorkspace): CoreGridWorkspace {
     debugLogs: [],
     pendingApprovals: [],
     waitingTasks: [],
+    integrationConfigs: [],
+    orgGroups: [],
+    positions: [],
+    orgMembers: [],
   };
 }
 
 function stableStringify(value: unknown): string {
+  if (value === undefined) {
+    return 'null';
+  }
   if (value === null || typeof value !== 'object') {
     return JSON.stringify(value);
   }
@@ -48,7 +55,9 @@ function stableStringify(value: unknown): string {
     return `[${value.map((item) => stableStringify(item)).join(',')}]`;
   }
   const obj = value as Record<string, unknown>;
-  const keys = Object.keys(obj).sort();
+  const keys = Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort();
   return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`).join(',')}}`;
 }
 
@@ -135,7 +144,10 @@ export function computeWorkspaceDiff(
   const items: CommitDiffItem[] = [];
   let changeCount = 0;
 
-  if (base.name !== current.name || base.description !== current.description) {
+  if (
+    (base.name ?? '') !== (current.name ?? '') ||
+    (base.description ?? '') !== (current.description ?? '')
+  ) {
     changeCount += 1;
     items.push({
       section: 'Workspace',
@@ -248,35 +260,18 @@ export function computeWorkspaceDiff(
   changeCount += roleDiff.count;
   items.push(...roleDiff.items);
 
-  // Org Groups
-  const groupDiff = diffById(
-    base.orgGroups,
-    current.orgGroups,
-    'Org Groups',
-    (g) => g.name || g.code || g.id
-  );
-  changeCount += groupDiff.count;
-  items.push(...groupDiff.items);
+  // Org Groups & Positions are managed globally in Centralize Platform Configuration
+  // and excluded from per-workspace GitOps diffs.
 
-  // Positions / Jabatan
-  const posDiff = diffById(
-    base.positions,
-    current.positions,
-    'Jabatan',
-    (p) => p.title || p.code || p.id
-  );
-  changeCount += posDiff.count;
-  items.push(...posDiff.items);
-
-  // Org Members
-  const memberDiff = diffById(
-    base.orgMembers,
-    current.orgMembers,
+  // Per-workspace Role Mappings (ACL -> Members)
+  const roleMappingDiff = diffById(
+    base.roleMappings,
+    current.roleMappings,
     'Members',
-    (m) => m.employeeName || m.id
+    (m) => `${m.targetType}:${m.targetId} -> ${m.roleId}`
   );
-  changeCount += memberDiff.count;
-  items.push(...memberDiff.items);
+  changeCount += roleMappingDiff.count;
+  items.push(...roleMappingDiff.items);
 
   // Scoped ACL Policies
   const policyDiff = diffById(
@@ -328,15 +323,8 @@ export function computeWorkspaceDiff(
     }
   }
 
-  // Integrations Vault
-  const intDiff = diffById(
-    base.integrationConfigs,
-    current.integrationConfigs,
-    'Integrations',
-    (i) => i.name || i.id
-  );
-  changeCount += intDiff.count;
-  items.push(...intDiff.items);
+  // Integration configs are managed globally in Centralize Platform Configuration
+  // and excluded from per-workspace GitOps diffs.
 
   // Collection Records
   const allRecordCols = new Set([

@@ -6,7 +6,13 @@ import {
   resolveRelationLabel,
   updateCollectionRecordSafe,
 } from '../../engine/coreEngine';
-import { ActorContext, CoreGridWorkspace, PageBlock, RoleId } from '../../types/coregrid';
+import {
+  ActorContext,
+  BinaryObjectRef,
+  CoreGridWorkspace,
+  PageBlock,
+  RoleId,
+} from '../../types/coregrid';
 
 interface DynamicKanbanProps {
   block: PageBlock;
@@ -174,6 +180,8 @@ export const DynamicKanban: React.FC<DynamicKanbanProps> = ({
                               ? String(raw ?? '—').slice(0, 10)
                               : pf.type === 'datetime'
                               ? String(raw ?? '—').replace('T', ' ').slice(0, 16)
+                              : pf.type === 'binary' && raw && typeof raw === 'object' && 'fileName' in raw
+                              ? (raw as BinaryObjectRef).fileName
                               : pf.type === 'boolean'
                               ? Boolean(raw)
                                 ? 'Yes'
