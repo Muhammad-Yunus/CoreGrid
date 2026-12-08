@@ -61,34 +61,54 @@ export const DynamicKPI: React.FC<DynamicKPIProps> = ({ block, workspace, role, 
       ? `$${computed.toLocaleString('en-US')}`
       : computed.toLocaleString('en-US');
 
+  const filterLower = String(cfg.filterValue ?? '').toLowerCase();
+  const titleLower = block.title.toLowerCase();
+  const accentBarCls =
+    filterLower.includes('warn') ||
+    filterLower.includes('pending') ||
+    filterLower.includes('discrepancy') ||
+    filterLower.includes('siu') ||
+    titleLower.includes('warning') ||
+    titleLower.includes('discrepanc') ||
+    titleLower.includes('flagged')
+      ? 'from-amber-500 to-rose-500'
+      : filterLower.includes('approv') ||
+        filterLower.includes('hired') ||
+        filterLower.includes('verified') ||
+        filterLower.includes('online') ||
+        cfg.format === 'currency'
+      ? 'from-emerald-500 to-teal-600'
+      : 'from-blue-600 to-indigo-600';
+
+  const metaLabel = cfg.filterField && cfg.filterValue
+    ? `${cfg.filterValue} · ${collection.name}`
+    : cfg.field
+    ? `${cfg.aggregation.toUpperCase()} of ${cfg.field}`
+    : collection.name;
+
   return (
-    <div className="bg-white border border-slate-200 rounded-lg p-5 h-full flex flex-col justify-between">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-sm font-medium text-slate-600 truncate">{block.title}</span>
-        <span className="text-xs text-slate-400 font-mono truncate">{collection.id}</span>
+    <div className="relative overflow-hidden bg-white border border-slate-200 rounded-xl p-5 h-full flex flex-col justify-between shadow-xs hover:shadow-sm hover:border-slate-300 transition-all">
+      <div className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${accentBarCls}`} />
+      <div className="flex items-start justify-between gap-2 pt-0.5">
+        <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 truncate">
+          {block.title}
+        </span>
+        {cfg.unit && (
+          <span className="text-[11px] font-mono font-medium text-slate-400 shrink-0">
+            {cfg.unit}
+          </span>
+        )}
       </div>
       <div className="mt-3 flex items-baseline gap-2">
-        <span className="text-3xl font-semibold tracking-tight text-slate-900 tabular-nums font-display">
+        <span className="text-3xl font-bold tracking-tight text-slate-900 tabular-nums font-display">
           {formattedValue}
         </span>
-        {cfg.unit && <span className="text-xs font-medium text-slate-500">{cfg.unit}</span>}
       </div>
-      <div className="mt-2 text-xs text-slate-500 flex items-center gap-1.5">
-        <span>{cfg.aggregation.toUpperCase()}</span>
-        {cfg.field && (
-          <>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono">{cfg.field}</span>
-          </>
-        )}
-        {cfg.filterField && cfg.filterValue && (
-          <>
-            <span aria-hidden="true">·</span>
-            <span>
-              {cfg.filterField}={cfg.filterValue}
-            </span>
-          </>
-        )}
+      <div className="mt-3 pt-2.5 border-t border-slate-100 text-[11px] text-slate-500 flex items-center justify-between gap-2 truncate">
+        <span className="truncate">{metaLabel}</span>
+        <span className="font-mono text-[10px] text-slate-400 uppercase shrink-0">
+          {records.length} rec
+        </span>
       </div>
     </div>
   );

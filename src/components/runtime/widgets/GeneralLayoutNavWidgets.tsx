@@ -163,12 +163,12 @@ export const FloatButtonWidget: React.FC<{ block: PageBlock; ctx: WidgetRuntimeC
   const Icon = getLucideIcon(String(p.iconName ?? 'Plus'));
 
   return (
-    <div className="bg-white border border-slate-200 rounded-lg p-3.5 flex items-center justify-between gap-3">
-      <div className="min-w-0">
+    <div className="bg-white border border-slate-200 rounded-lg p-3 flex items-center justify-between gap-2.5 overflow-hidden">
+      <div className="min-w-0 flex-1">
         <div className="text-xs font-semibold text-slate-800 truncate">{block.title}</div>
         <div className="text-[11px] text-slate-500 truncate">FloatButton · {tooltip}</div>
       </div>
-      <div className="relative inline-flex shrink-0">
+      <div className="relative inline-flex shrink-0 mr-1 mt-1">
         <button
           type="button"
           title={tooltip}
@@ -178,7 +178,7 @@ export const FloatButtonWidget: React.FC<{ block: PageBlock; ctx: WidgetRuntimeC
               ? { backgroundColor: 'var(--cg-primary, #2563eb)' }
               : undefined
           }
-          className={`w-11 h-11 flex items-center justify-center shadow-md transition-transform hover:scale-105 ${
+          className={`w-10 h-10 flex items-center justify-center shadow-md transition-transform hover:scale-105 ${
             shape === 'square' ? 'rounded-xl' : 'rounded-full'
           } ${
             variant === 'primary'
@@ -186,10 +186,10 @@ export const FloatButtonWidget: React.FC<{ block: PageBlock; ctx: WidgetRuntimeC
               : 'bg-white text-slate-800 border border-slate-200'
           }`}
         >
-          <Icon className="w-5 h-5" />
+          <Icon className="w-4 h-4" />
         </button>
         {badgeCount > 0 && (
-          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-mono font-semibold flex items-center justify-center tabular-nums">
+          <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-mono font-semibold flex items-center justify-center tabular-nums">
             {badgeCount}
           </span>
         )}
@@ -214,7 +214,7 @@ export const IconWidget: React.FC<{ block: PageBlock; ctx: WidgetRuntimeContext 
     <button
       type="button"
       onClick={() => ctx.actions.onShowMessage('info', `${label || block.title} icon clicked`)}
-      className="inline-flex items-center gap-2.5 p-2 rounded-lg hover:bg-slate-50 transition-colors text-left"
+      className="inline-flex items-center gap-2.5 p-2 rounded-lg hover:bg-slate-500/10 transition-colors text-left"
     >
       <span
         className={`inline-flex items-center justify-center shrink-0 ${
@@ -226,7 +226,7 @@ export const IconWidget: React.FC<{ block: PageBlock; ctx: WidgetRuntimeContext 
           style={{ width: size, height: size, color }}
         />
       </span>
-      {label && <span className="text-xs font-medium text-slate-700">{label}</span>}
+      {label && <span className="text-xs font-medium text-inherit">{label}</span>}
     </button>
   );
 };

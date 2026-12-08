@@ -2464,6 +2464,683 @@ export const SCREEN_TEMPLATES: ScreenTemplateDefinition[] = [
       ];
     },
   },
+  {
+    id: 'tpl_recruitment_pipeline',
+    name: 'Recruitment Management & Hiring Pipeline',
+    description: 'Talent KPIs, hiring funnel progress, interview calendar, candidate pipeline table & interview schedule timeline.',
+    category: 'Operations',
+    buildBlocks: (ws) => {
+      const colId = ws.collections[0]?.id ?? '';
+      return [
+        createBlockFromWidget('grid', '', {
+          title: 'Hiring KPIs',
+          span24: 24,
+          props: { gutter: 14, align: 'stretch' },
+          children: [
+            createBlockFromWidget('statistic', '', { title: 'Open Requisitions', span24: 6, props: { value: 12, suffix: ' roles', trend: '+3', trendDirection: 'up', precision: 0 } }),
+            createBlockFromWidget('statistic', '', { title: 'Active Candidates', span24: 6, props: { value: 84, suffix: '', trend: '+18%', trendDirection: 'up', precision: 0 } }),
+            createBlockFromWidget('progress', '', { title: 'Offer Acceptance Rate', span24: 6, props: { variant: 'circle', percent: 89, status: 'success', showInfo: true, label: 'Offer Yield' } }),
+            createBlockFromWidget('gauge', '', { title: 'Avg Candidate Fit', span24: 6, props: { value: 82, min: 0, max: 100, unit: '%', label: 'Screening Score', warningThreshold: 60, goodThreshold: 75 } }),
+          ],
+        }),
+        createBlockFromWidget('chart', colId, {
+          title: 'Hiring Funnel Conversion',
+          span24: 14,
+          props: {
+            chartType: 'bar',
+            series: [
+              { label: 'Applied', value: 84, color: '#64748b' },
+              { label: 'Screening', value: 46, color: '#0284c7' },
+              { label: 'Technical', value: 22, color: '#4f46e5' },
+              { label: 'Offer', value: 9, color: '#0f766e' },
+            ],
+          },
+        }),
+        createBlockFromWidget('calendar', '', {
+          title: 'Interview Calendar',
+          span24: 10,
+          props: {
+            events: [
+              { day: 8, title: 'Backend Panel', tone: 'blue' },
+              { day: 12, title: 'Final Offer Sync', tone: 'emerald' },
+              { day: 18, title: 'Campus Hiring', tone: 'amber' },
+            ],
+          },
+        }),
+        createBlockFromWidget('table', colId, {
+          title: 'Candidate Pipeline',
+          span24: 24,
+          props: {
+            mode: 'static',
+            columns: ['Candidate', 'Role', 'Fit Score', 'Stage', 'Interviewer'],
+            rows: [
+              { id: 'r1', Candidate: 'Nadia Kusuma', Role: 'Senior Platform Engineer', 'Fit Score': '92/100', Stage: 'Final Offer', Interviewer: 'Elena Vance' },
+              { id: 'r2', Candidate: 'Rizky Pratama', Role: 'Senior Platform Engineer', 'Fit Score': '84/100', Stage: 'Technical Interview', Interviewer: 'Marcus Chen' },
+              { id: 'r3', Candidate: 'Dimas Saputra', Role: 'IoT Field Lead', 'Fit Score': '76/100', Stage: 'Screening', Interviewer: 'HR Lead' },
+            ],
+          },
+        }),
+      ];
+    },
+  },
+  {
+    id: 'tpl_asset_opname_audit',
+    name: 'Asset Opname & Physical Audit Center',
+    description: 'Asset count KPIs, audit completion gauge, category allocation TreeMap, QR tag scanner & fixed asset verification table.',
+    category: 'Dashboard',
+    buildBlocks: (ws) => {
+      const colId = ws.collections[0]?.id ?? '';
+      return [
+        createBlockFromWidget('grid', '', {
+          title: 'Asset Opname KPIs',
+          span24: 24,
+          props: { gutter: 14, align: 'stretch' },
+          children: [
+            createBlockFromWidget('statistic', '', { title: 'Total Assets Counted', span24: 6, props: { value: 418, suffix: ' units', trend: '+94%', trendDirection: 'up', precision: 0 } }),
+            createBlockFromWidget('statistic', '', { title: 'Variances Flagged', span24: 6, props: { value: 6, suffix: ' items', trend: '-40%', trendDirection: 'up', precision: 0 } }),
+            createBlockFromWidget('gauge', '', { title: 'Audit Completion', span24: 6, props: { value: 88, min: 0, max: 100, unit: '%', label: 'Physical Count Progress', warningThreshold: 60, goodThreshold: 80 } }),
+            createBlockFromWidget('qrcode', '', { title: 'Asset Tag Scanner', span24: 6, props: { value: 'COREGRID://OPNAME/BATCH-Q4', size: 112, fgColor: '#0f172a', status: 'active', caption: 'Scan QR tag to verify' } }),
+          ],
+        }),
+        createBlockFromWidget('treemap', colId, {
+          title: 'Asset Value by Category ($k)',
+          span24: 12,
+          props: {
+            items: [
+              { label: 'Industrial Machinery', value: 485, color: '#0284c7' },
+              { label: 'Fleet Vehicles', value: 310, color: '#0f766e' },
+              { label: 'IT Hardware', value: 196, color: '#2563eb' },
+              { label: 'Lab Instruments', value: 89, color: '#d97706' },
+            ],
+          },
+        }),
+        createBlockFromWidget('timeline', '', {
+          title: 'Opname Audit Feed',
+          span24: 12,
+          props: {
+            items: [
+              { time: '11:20', title: 'AST-IT-0101 Verified', detail: 'HQ Jakarta · Scanned by Clara Vance', tone: 'emerald' },
+              { time: '10:45', title: 'AST-LAB-0302 Discrepancy', detail: 'Condition degraded — RMA ticket opened', tone: 'rose' },
+              { time: '09:15', title: 'Batch OPN-2026-Q4-BDG Started', detail: 'Warehouse Bandung · 64 items queued', tone: 'blue' },
+            ],
+          },
+        }),
+        createBlockFromWidget('table', colId, {
+          title: 'Asset Opname Ledger',
+          span24: 24,
+          props: {
+            mode: 'static',
+            columns: ['Asset Tag', 'Asset Name', 'Location', 'Condition', 'Opname Status'],
+            rows: [
+              { id: 'a1', 'Asset Tag': 'AST-IT-0101', 'Asset Name': 'MacBook Pro 16 M4', Location: 'HQ Jakarta', Condition: 'Good', 'Opname Status': 'Verified' },
+              { id: 'a2', 'Asset Tag': 'AST-MCH-0204', 'Asset Name': 'CNC 5-Axis Milling Unit', Location: 'Plant Surabaya', Condition: 'Good', 'Opname Status': 'Verified' },
+              { id: 'a3', 'Asset Tag': 'AST-LAB-0302', 'Asset Name': 'Thermal Calibration Probe', Location: 'Warehouse Bandung', Condition: 'Damaged', 'Opname Status': 'Discrepancy' },
+            ],
+          },
+        }),
+      ];
+    },
+  },
+  {
+    id: 'tpl_clinic_triage_splitter',
+    name: 'Clinic Triage Splitter & Vitals Inspector',
+    description: 'Breadcrumb + Alert banner + Resizable Splitter pairing patient queue List & Calendar with tabbed Descriptions, Gauge, Radio, Slider & Popconfirm.',
+    category: 'Operations',
+    buildBlocks: () => [
+      createBlockFromWidget('breadcrumb', '', {
+        title: 'Clinical Breadcrumb',
+        span24: 24,
+        props: {
+          separator: '/',
+          items: [
+            { label: 'Hospital Ops', targetPageId: '' },
+            { label: 'Outpatient Triage', targetPageId: '' },
+            { label: 'Shift Command', targetPageId: '' },
+          ],
+        },
+      }),
+      createBlockFromWidget('alert', '', {
+        title: 'Triage Alert',
+        span24: 24,
+        props: {
+          severity: 'warning',
+          message: '1 Emergency Cardiology case awaiting STAT Troponin lab verification.',
+          description: 'Use the right-hand Triage Escalation tab to page on-call specialists.',
+          closable: true,
+          showIcon: true,
+        },
+      }),
+      createBlockFromWidget('splitter', '', {
+        title: 'Triage Queue & Vitals Workspace',
+        span24: 24,
+        props: { orientation: 'horizontal', initialSplitPct: 46, minHeight: 340 },
+        slots: {
+          pane1: [
+            createBlockFromWidget('list', '', {
+              title: 'Outpatient Queue',
+              span24: 24,
+              props: {
+                items: [
+                  { title: 'Hendra Wijaya · MRN-081', description: 'Cardiology · Acuity 8/10 · Bay 02', meta: 'STAT' },
+                  { title: 'Kevin Tanoto · MRN-083', description: 'Pediatrics · CBC Lab Pending', meta: 'Urgent' },
+                  { title: 'Sari Wulandari · MRN-082', description: 'General Practice · Poli-A 104', meta: 'Checked In' },
+                ],
+              },
+            }),
+          ],
+          pane2: [
+            createBlockFromWidget('tabs', '', {
+              title: 'Patient Chart',
+              span24: 24,
+              props: {
+                variant: 'card',
+                tabs: [
+                  { key: 'tab_1', label: 'Clinical Vitals' },
+                  { key: 'tab_2', label: 'Escalation Controls' },
+                ],
+              },
+              slots: {
+                tab_1: [
+                  createBlockFromWidget('descriptions', '', {
+                    title: 'Live Vitals Snapshot',
+                    span24: 24,
+                    props: {
+                      bordered: true,
+                      columns: 2,
+                      items: [
+                        { label: 'Blood Pressure', value: '148 / 94 mmHg' },
+                        { label: 'Heart Rate', value: '108 bpm' },
+                        { label: 'SpO2', value: '96%' },
+                        { label: 'Temp', value: '37.4 °C' },
+                      ],
+                    },
+                  }),
+                  createBlockFromWidget('gauge', '', {
+                    title: 'ER Bed Occupancy',
+                    span24: 24,
+                    props: { value: 74, min: 0, max: 100, unit: '%', label: '18 / 24 Acute Beds', warningThreshold: 75, goodThreshold: 55 },
+                  }),
+                ],
+                tab_2: [
+                  createBlockFromWidget('radio', '', {
+                    title: 'Triage Lane',
+                    span24: 24,
+                    props: { label: 'Assign Triage Level', optionStyle: 'button', options: ['Routine', 'Urgent', 'Emergency'], defaultValue: 'Emergency' },
+                  }),
+                  createBlockFromWidget('slider', '', {
+                    title: 'Acuity Index',
+                    span24: 24,
+                    props: { label: 'Pain Score (0-10)', min: 0, max: 10, step: 1, defaultValue: 8, unit: ' pts' },
+                  }),
+                  createBlockFromWidget('popconfirm', '', {
+                    title: 'Escalate Case',
+                    span24: 24,
+                    props: { buttonLabel: 'Page Cardiology On-Call', confirmTitle: 'Dispatch STAT pager alert?', okText: 'Send Page', cancelText: 'Cancel', danger: true },
+                  }),
+                ],
+              },
+            }),
+          ],
+        },
+      }),
+    ],
+  },
+  {
+    id: 'tpl_ecommerce_carousel_masonry',
+    name: 'E-Commerce Storefront Pulse (Carousel + Masonry)',
+    description: 'Campaign Carousel banner, Segmented channel toggle, Statistic Grid, 3-column Masonry Cards (TreeMap, Rate, Tag, Collapse) & Area Chart.',
+    category: 'Analytics',
+    buildBlocks: () => [
+      createBlockFromWidget('carousel', '', {
+        title: 'Storefront Campaigns',
+        span24: 24,
+        props: {
+          autoplay: false,
+          slides: [
+            { title: '12.12 Omnichannel Peak Campaign', subtitle: 'Synced across Webstore, Shopee Mall & Tokopedia', accent: '#ea580c', metric: '+38% GMV' },
+            { title: 'Same-Day Express Dispatch', subtitle: 'Orders verified before 15:00 ship same day', accent: '#0f766e', metric: '98.4% SLA' },
+          ],
+        },
+      }),
+      createBlockFromWidget('segmented', '', {
+        title: 'Channel Filter',
+        span24: 12,
+        props: { options: ['All Channels', 'Webstore', 'Marketplace', 'B2B'], defaultValue: 'All Channels' },
+      }),
+      createBlockFromWidget('masonry', '', {
+        title: 'Omnichannel Masonry',
+        span24: 24,
+        props: { columns: 3, gap: 16 },
+        children: [
+          createBlockFromWidget('card', '', {
+            title: 'Channel GMV Split',
+            span24: 24,
+            props: { subtitle: 'Revenue share ($k)', extraLabel: 'Live', bordered: true, hoverable: true },
+            children: [
+              createBlockFromWidget('treemap', '', {
+                title: 'Revenue TreeMap',
+                span24: 24,
+                props: {
+                  items: [
+                    { label: 'Webstore', value: 520, color: '#ea580c' },
+                    { label: 'Shopee', value: 410, color: '#f97316' },
+                    { label: 'Tokopedia', value: 290, color: '#0f766e' },
+                    { label: 'B2B', value: 195, color: '#2563eb' },
+                  ],
+                },
+              }),
+            ],
+          }),
+          createBlockFromWidget('card', '', {
+            title: 'CSAT & Active Promos',
+            span24: 24,
+            props: { subtitle: 'Customer Pulse', extraLabel: '4.8/5', bordered: true, hoverable: true },
+            children: [
+              createBlockFromWidget('rate', '', { title: 'Buyer Rating', span24: 24, props: { label: 'Verified Delivery Rating', count: 5, defaultValue: 4.5, allowHalf: true } }),
+              createBlockFromWidget('tag', '', {
+                title: 'Promo Tags',
+                span24: 24,
+                props: { closable: true, editable: true, tags: [{ text: '12.12 Sale', tone: 'amber' }, { text: 'Free Express', tone: 'emerald' }] },
+              }),
+            ],
+          }),
+          createBlockFromWidget('card', '', {
+            title: 'Fulfillment Rules',
+            span24: 24,
+            props: { subtitle: 'Policy Accordion', extraLabel: 'SOP', bordered: true, hoverable: false },
+            children: [
+              createBlockFromWidget('collapse', '', {
+                title: 'OMS Guards',
+                span24: 24,
+                props: {
+                  accordion: true,
+                  panels: [
+                    { key: 'panel_1', title: 'High-Value Guard', summary: 'Orders >= $1,000 require payment clearance.' },
+                    { key: 'panel_2', title: 'Express Cutoff', summary: '15:00 WIB daily courier handover.' },
+                  ],
+                },
+              }),
+            ],
+          }),
+        ],
+      }),
+    ],
+  },
+  {
+    id: 'tpl_project_pmo_command',
+    name: 'Project PMO Portfolio & Watermark Brief',
+    description: 'Flex hero banner with Typography + Tour walkthrough + Button, Strategic Workstream Tree, Velocity Line Chart & Confidential Watermark.',
+    category: 'Workspace',
+    buildBlocks: () => [
+      createBlockFromWidget('card', '', {
+        title: 'PMO Executive Header',
+        span24: 24,
+        props: { subtitle: 'Sprint 24 Governance', extraLabel: 'Live', bordered: true, hoverable: false },
+        children: [
+          createBlockFromWidget('flex', '', {
+            title: 'Header Toolbar',
+            span24: 24,
+            props: { direction: 'row', justify: 'between', align: 'center', wrap: true, gap: 12 },
+            children: [
+              createBlockFromWidget('typography', '', {
+                title: 'Portfolio Title',
+                span24: 14,
+                props: { variant: 'h2', text: 'Q4 Engineering & PMO Portfolio', subText: 'Strategic workstreams, sprint velocity & CAB release gates.', editable: true },
+              }),
+              createBlockFromWidget('tour', '', {
+                title: 'Guided Tour',
+                span24: 5,
+                props: {
+                  triggerLabel: 'PMO Walkthrough',
+                  steps: [
+                    { title: '1. Program Tree', description: 'Inspect pillars and active initiatives.' },
+                    { title: '2. Velocity Trend', description: 'Compare sprint point delivery.' },
+                  ],
+                },
+              }),
+              createBlockFromWidget('button', '', {
+                title: 'Release Check',
+                span24: 5,
+                props: { text: 'Run Release Check', variant: 'primary', iconName: 'Rocket', actionType: 'show_message', actionPayload: 'Release Readiness check complete!' },
+              }),
+            ],
+          }),
+        ],
+      }),
+      createBlockFromWidget('tree', '', {
+        title: 'Program Hierarchy Tree',
+        span24: 10,
+        props: {
+          bindOrgGroups: false,
+          checkable: true,
+          nodes: [
+            {
+              id: 'root',
+              label: '2026 Portfolio',
+              children: [
+                { id: 'sec', label: 'Security & SOC2', children: [{ id: 'sso', label: 'PMO-101 · Zero-Trust SSO' }] },
+                { id: 'core', label: 'Core Platform', children: [{ id: 'rep', label: 'PMO-102 · Multi-Region Failover' }] },
+              ],
+            },
+          ],
+        },
+      }),
+      createBlockFromWidget('chart', '', {
+        title: 'Sprint Velocity (Story Points)',
+        span24: 14,
+        props: {
+          chartType: 'line',
+          unit: ' pts',
+          series: [
+            { label: 'S21', value: 41, color: '#7c3aed' },
+            { label: 'S22', value: 52, color: '#2563eb' },
+            { label: 'S23', value: 56, color: '#7c3aed' },
+            { label: 'S24', value: 61, color: '#0f766e' },
+          ],
+        },
+      }),
+      createBlockFromWidget('watermark', '', {
+        title: 'Board Release Commitments',
+        span24: 24,
+        props: { text: 'BOARD CONFIDENTIAL', opacity: 0.08, rotate: -18, bodyText: 'Protected Q4 CapEx & CAB sign-off gates.' },
+        children: [
+          createBlockFromWidget('descriptions', '', {
+            title: 'Release Guardrails',
+            span24: 24,
+            props: {
+              bordered: true,
+              columns: 3,
+              items: [
+                { label: 'Q4 CapEx Pool', value: '$283,000 USD' },
+                { label: 'Code Freeze', value: 'Dec 20, 2026' },
+                { label: 'CAB Quorum', value: 'CTO + CISO + PMO' },
+              ],
+            },
+          }),
+        ],
+      }),
+    ],
+  },
+  {
+    id: 'tpl_hotel_app_shell',
+    name: 'Hospitality Layout Shell & Keycard Desk',
+    description: 'Full Layout shell (Header/Sider/Content/Footer) with Badge, Dropdown, Anchor, Zoom Image, Pie Chart, Result, Modal OTP + TimePicker & Pagination.',
+    category: 'Workspace',
+    buildBlocks: () => [
+      createBlockFromWidget('layout', '', {
+        title: 'Meridian Hotel Ops Shell',
+        span24: 24,
+        props: { showHeader: true, showSider: true, showFooter: true, siderWidth: 220 },
+        slots: {
+          header: [
+            createBlockFromWidget('space', '', {
+              title: 'Front Desk Strip',
+              span24: 24,
+              props: { direction: 'horizontal', size: 'md', wrap: true, splitDivider: true },
+              children: [
+                createBlockFromWidget('icon', '', {
+                  title: 'Property Crest',
+                  span24: 4,
+                  props: { iconName: 'Crown', size: 22, color: '#b45309', label: 'Grand Meridian' },
+                }),
+                createBlockFromWidget('badge', '', {
+                  title: 'VIP Arrivals',
+                  span24: 10,
+                  props: { label: 'Check-Ins Due', count: 14, overflowCount: 99, dot: false, status: 'processing', statusText: 'Shift A' },
+                }),
+                createBlockFromWidget('dropdown', '', {
+                  title: 'Desk Quick Actions',
+                  span24: 10,
+                  props: {
+                    buttonLabel: 'Property Actions',
+                    trigger: 'click',
+                    items: [
+                      { key: 'act_audit', label: 'Run Night Audit', iconName: 'ClipboardCheck' },
+                      { key: 'act_hk', label: 'Ping Housekeeping', iconName: 'Bell' },
+                    ],
+                  },
+                }),
+              ],
+            }),
+          ],
+          sider: [
+            createBlockFromWidget('anchor', '', {
+              title: 'Property Sections',
+              span24: 24,
+              props: {
+                direction: 'vertical',
+                items: [
+                  { key: 'sec_suite', title: 'Suite Preview', href: '#top' },
+                  { key: 'sec_pie', title: 'Room Mix Pie', href: '#middle' },
+                  { key: 'sec_audit', title: 'Keycard Override', href: '#bottom' },
+                ],
+              },
+            }),
+          ],
+          content: [
+            createBlockFromWidget('image', '', {
+              title: 'Suite Preview',
+              span24: 12,
+              props: { caption: 'Presidential Penthouse · Floor 12', src: '', aspectRatio: '16:9', previewable: true },
+            }),
+            createBlockFromWidget('chart', '', {
+              title: 'Room Inventory Pie',
+              span24: 12,
+              props: {
+                chartType: 'pie',
+                unit: ' rooms',
+                series: [
+                  { label: 'Occupied', value: 64, color: '#b45309' },
+                  { label: 'Clean Ready', value: 32, color: '#0f766e' },
+                  { label: 'Housekeeping', value: 18, color: '#d97706' },
+                ],
+              },
+            }),
+            createBlockFromWidget('result', '', {
+              title: 'Night Audit Verification',
+              span24: 14,
+              props: { status: 'success', heading: 'Night Audit Reconciled', subTitle: 'All 120 room folios balanced cleanly.', primaryAction: 'Export Summary' },
+            }),
+            createBlockFromWidget('modal', '', {
+              title: 'Keycard & Late Checkout Modal',
+              span24: 10,
+              props: { triggerLabel: 'Issue RFID Keycard', modalTitle: 'Encode Guest Keycard', bodyText: 'Enter supervisor PIN and checkout time.', okText: 'Encode', cancelText: 'Cancel' },
+              children: [
+                createBlockFromWidget('input', '', {
+                  title: 'Supervisor PIN',
+                  span24: 24,
+                  props: { label: 'Authorization PIN', inputMode: 'otp', otpLength: 6 },
+                }),
+                createBlockFromWidget('time_picker', '', {
+                  title: 'Late Checkout',
+                  span24: 24,
+                  props: { label: 'Approved Checkout Time', isRange: false, use12Hours: false, defaultTime: '15:00' },
+                }),
+              ],
+            }),
+          ],
+          footer: [
+            createBlockFromWidget('pagination', '', {
+              title: 'Room Directory Pager',
+              span24: 16,
+              props: { total: 120, pageSize: 10, showSizeChanger: true, showQuickJumper: true },
+            }),
+            createBlockFromWidget('message', '', {
+              title: 'Housekeeping Ping',
+              span24: 8,
+              props: { buttonLabel: 'Ping Housekeeping', severity: 'success', content: 'Housekeeping turnover alert dispatched.' },
+            }),
+          ],
+        },
+      }),
+    ],
+  },
+  {
+    id: 'tpl_edu_academic_workbench',
+    name: 'University LMS Dean & Curriculum Workbench',
+    description: 'Combines Cascader program picker, TreeSelect department unit, Tooltip/Popover policy cards, Bar chart & Spin-wrapped Skeleton.',
+    category: 'Forms',
+    buildBlocks: () => [
+      createBlockFromWidget('grid', '', {
+        title: 'Curriculum Scope Controls',
+        span24: 24,
+        props: { gutter: 16, align: 'stretch' },
+        children: [
+          createBlockFromWidget('cascader', '', {
+            title: 'Degree / Faculty / Term',
+            span24: 12,
+            props: {
+              label: 'Program Cascader',
+              bindOrgGroups: false,
+              placeholder: 'Select study track...',
+              options: [
+                {
+                  value: 's1',
+                  label: 'Undergraduate (S1)',
+                  children: [
+                    { value: 'cs', label: 'Computer Science', children: [{ value: 'fall', label: 'Fall 2026' }] },
+                    { value: 'biz', label: 'Business & Finance', children: [{ value: 'fall', label: 'Fall 2026' }] },
+                  ],
+                },
+              ],
+            },
+          }),
+          createBlockFromWidget('tree_select', '', {
+            title: 'Academic Department',
+            span24: 12,
+            props: { label: 'Department Unit Picker', bindOrgGroups: true, placeholder: 'Pick department unit...' },
+          }),
+        ],
+      }),
+      createBlockFromWidget('card', '', {
+        title: 'Academic Policy Helpers',
+        span24: 10,
+        props: { subtitle: 'Interactive handbook rules', extraLabel: '2026–2027', bordered: true, hoverable: true },
+        children: [
+          createBlockFromWidget('tooltip', '', {
+            title: 'Honors Standing Formula',
+            span24: 24,
+            props: { label: 'Hover: GPA Honors Criteria', tooltipText: "Dean's List requires GPA >= 3.75 with 15+ credits.", placement: 'top' },
+          }),
+          createBlockFromWidget('popover', '', {
+            title: 'Credit Transfer Rules',
+            span24: 24,
+            props: { triggerLabel: 'Inspect Credit Transfer Policy', popoverTitle: 'Transfer Guardrails', popoverContent: 'Up to 24 SKS from partner ABET universities eligible.', triggerMode: 'click' },
+          }),
+        ],
+      }),
+      createBlockFromWidget('chart', '', {
+        title: 'Enrollment by Faculty',
+        span24: 14,
+        props: {
+          chartType: 'bar',
+          unit: ' students',
+          series: [
+            { label: 'CompSci', value: 640, color: '#1d4ed8' },
+            { label: 'Business', value: 520, color: '#d97706' },
+            { label: 'Biomed', value: 280, color: '#0f766e' },
+          ],
+        },
+      }),
+      createBlockFromWidget('spin', '', {
+        title: 'SIS Accreditation Snapshot',
+        span24: 24,
+        props: { spinning: false, tip: 'Syncing National SIS Ledger...', size: 'md' },
+        children: [
+          createBlockFromWidget('skeleton', '', {
+            title: 'Compliance Report',
+            span24: 24,
+            props: { loading: false, avatar: true, rows: 3, loadedText: 'Ban-PT & ABET 2026 Compliance Snapshot Verified — 94.2% graduation index.' },
+          }),
+        ],
+      }),
+    ],
+  },
+  {
+    id: 'tpl_insurance_underwriting_studio',
+    name: 'Insurance Claims & SIU Triage Studio',
+    description: 'Features Actuarial Alert banner, ColorPicker risk band, InputNumber reserve, TimePicker, Warning Result, SIU Dual-Signoff Modal & Donut Chart.',
+    category: 'Dashboard',
+    buildBlocks: () => [
+      createBlockFromWidget('alert', '', {
+        title: 'Actuarial Guard Notice',
+        span24: 24,
+        props: {
+          severity: 'info',
+          message: 'Auto-settlement enabled for claims <= $5,000 with SIU Fraud Score < 25.',
+          description: 'High fraud-score dossiers automatically escalate to Special Investigations Unit.',
+          closable: true,
+          showIcon: true,
+        },
+      }),
+      createBlockFromWidget('grid', '', {
+        title: 'Claims Triage Workbench',
+        span24: 24,
+        props: { gutter: 14, align: 'stretch' },
+        children: [
+          createBlockFromWidget('card', '', {
+            title: 'Loss Assessment Controls',
+            span24: 12,
+            props: { subtitle: 'Actuarial triage parameters', extraLabel: 'CLM-9042', bordered: true, hoverable: true },
+            children: [
+              createBlockFromWidget('color_picker', '', {
+                title: 'Risk Band Marker',
+                span24: 12,
+                props: { label: 'SIU Risk Color', defaultColor: '#dc2626', presets: ['#16a34a', '#d97706', '#dc2626', '#1e3a8a'] },
+              }),
+              createBlockFromWidget('input_number', '', {
+                title: 'Loss Reserve ($)',
+                span24: 12,
+                props: { label: 'Reserve Estimate', min: 500, max: 500000, step: 500, defaultValue: 64000, prefix: '$', suffix: 'USD' },
+              }),
+              createBlockFromWidget('time_picker', '', {
+                title: 'Reported Loss Time',
+                span24: 24,
+                props: { label: 'Incident Timestamp', isRange: false, use12Hours: false, defaultTime: '02:15' },
+              }),
+            ],
+          }),
+          createBlockFromWidget('card', '', {
+            title: 'SIU Decision & Override',
+            span24: 12,
+            props: { subtitle: 'Automated payout screening', extraLabel: 'Rule Hit', bordered: true, hoverable: true },
+            children: [
+              createBlockFromWidget('result', '', {
+                title: 'SIU Escalation Decision',
+                span24: 24,
+                props: { status: 'warning', heading: 'CLM-9042 Escalated to SIU', subTitle: 'SIU Fraud Score (79/100) exceeded automated limit.', primaryAction: 'Open Checklist' },
+              }),
+              createBlockFromWidget('modal', '', {
+                title: 'Senior Adjuster Dual Release',
+                span24: 24,
+                props: { triggerLabel: 'Authorize Dual-Signoff Release', modalTitle: 'Senior Underwriter Override', bodyText: 'Confirm forensic checks before release.', okText: 'Authorize', cancelText: 'Cancel' },
+                children: [
+                  createBlockFromWidget('checkbox', '', {
+                    title: 'Evidence Checklist',
+                    span24: 24,
+                    props: { label: 'Verified Artifacts', showSelectAll: true, direction: 'vertical', options: ['Police Report Attached', 'Adjuster Photos'], defaultChecked: ['Police Report Attached'] },
+                  }),
+                ],
+              }),
+            ],
+          }),
+        ],
+      }),
+      createBlockFromWidget('chart', '', {
+        title: 'Claims Reserve by Coverage Line',
+        span24: 24,
+        props: {
+          chartType: 'donut',
+          unit: ' $k',
+          series: [
+            { label: 'Commercial Property', value: 64, color: '#1e3a8a' },
+            { label: 'Fleet Auto', value: 28, color: '#0284c7' },
+            { label: 'Marine Cargo', value: 14, color: '#dc2626' },
+          ],
+        },
+      }),
+    ],
+  },
 ];
 
 export const STARTER_REUSABLE_BLOCKS: ReusableBlockDefinition[] = [

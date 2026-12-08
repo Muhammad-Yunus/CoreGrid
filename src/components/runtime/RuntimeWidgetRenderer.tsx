@@ -438,7 +438,7 @@ export const RuntimeWidgetRenderer: React.FC<RuntimeWidgetRendererProps> = ({
         e.stopPropagation();
         ctx.onSelectBlock(block.id);
       }}
-      className={`${!insideMasonry && !insideFlexOrSpace ? 'cg-grid-item' : ''} ${
+      className={`${!insideMasonry && !insideFlexOrSpace ? 'cg-grid-item min-w-0' : ''} ${
         insideMasonry ? 'break-inside-avoid mb-4' : ''
       } ${sc.className ?? ''} ${shadowCls} ${
         ctx.uiDesignMode

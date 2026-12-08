@@ -265,11 +265,11 @@ export const CardWidget: React.FC<{ block: PageBlock; ctx: WidgetRuntimeContext 
 
   return (
     <div
-      className={`bg-white rounded-xl overflow-hidden ${
+      className={`bg-white rounded-xl overflow-hidden h-full flex flex-col ${
         bordered ? 'border border-slate-200' : ''
       } ${hoverable ? 'hover:shadow-md transition-shadow' : 'shadow-xs'}`}
     >
-      <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2">
+      <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2 shrink-0">
         <div className="min-w-0">
           <h4 className="text-sm font-semibold text-slate-900 truncate">{block.title}</h4>
           {subtitle && <p className="text-[11px] text-slate-500 truncate">{subtitle}</p>}
@@ -284,7 +284,7 @@ export const CardWidget: React.FC<{ block: PageBlock; ctx: WidgetRuntimeContext 
           </button>
         )}
       </div>
-      <div className="p-4">
+      <div className="p-4 flex-1">
         <ContainerDropZone
           parentId={block.id}
           slotLabel={block.title || 'Card Body'}
@@ -516,33 +516,120 @@ export const ImageWidget: React.FC<{ block: PageBlock }> = ({ block }) => {
       ? src
       : '';
 
+  const preset = String(p.preset ?? '').toLowerCase();
+  const captionLower = caption.toLowerCase();
+  const resolvedPreset =
+    preset ||
+    (captionLower.includes('penthouse') || captionLower.includes('suite') || captionLower.includes('hotel')
+      ? 'hotel_suite'
+      : captionLower.includes('preview') || captionLower.includes('zoom') || captionLower.includes('ui')
+      ? 'styleguide'
+      : 'blueprint');
+
+  const renderPresetSvg = () => {
+    if (resolvedPreset === 'hotel_suite') {
+      return (
+        <svg
+          viewBox="0 0 400 180"
+          className="w-full h-44 bg-gradient-to-br from-stone-900 via-amber-950 to-stone-900"
+          role="img"
+          aria-label={caption}
+        >
+          <defs>
+            <linearGradient id={`gold_${block.id}`} x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#fde68a" stopOpacity="0.85" />
+              <stop offset="100%" stopColor="#d97706" stopOpacity="0.25" />
+            </linearGradient>
+          </defs>
+          <rect x="24" y="20" width="352" height="140" rx="10" fill="rgba(28,25,23,0.65)" stroke="#b45309" strokeOpacity="0.6" strokeWidth="1.2" />
+          <path d="M 54 140 L 54 68 A 42 42 0 0 1 138 68 L 138 140 Z" fill="url(#gold_${block.id})" fillOpacity="0.22" stroke="#f59e0b" strokeWidth="1.5" />
+          <line x1="96" y1="26" x2="96" y2="140" stroke="#fbbf24" strokeOpacity="0.35" strokeWidth="1" />
+          <rect x="162" y="42" width="190" height="58" rx="6" fill="rgba(180,83,9,0.18)" stroke="#d97706" strokeOpacity="0.55" strokeWidth="1" />
+          <rect x="162" y="110" width="90" height="30" rx="5" fill="rgba(245,158,11,0.16)" stroke="#fbbf24" strokeOpacity="0.4" strokeWidth="1" />
+          <rect x="262" y="110" width="90" height="30" rx="5" fill="rgba(245,158,11,0.12)" stroke="#fbbf24" strokeOpacity="0.4" strokeWidth="1" />
+          <text x="176" y="64" fill="#fef3c7" fontSize="10" fontFamily="sans-serif" fontWeight="600" letterSpacing="1.2">
+            PRESIDENTIAL PENTHOUSE · 1201
+          </text>
+          <text x="176" y="82" fill="#fcd34d" fontSize="9.5" fontFamily="monospace">
+            185 m² · SKY TERRACE · $850/NIGHT
+          </text>
+          <text x="176" y="129" fill="#fde68a" fontSize="9" fontFamily="monospace">
+            VIP CHECKED IN
+          </text>
+          <text x="276" y="129" fill="#fde68a" fontSize="9" fontFamily="monospace">
+            BUTLER ACTIVE
+          </text>
+        </svg>
+      );
+    }
+
+    if (resolvedPreset === 'styleguide') {
+      return (
+        <svg
+          viewBox="0 0 400 180"
+          className="w-full h-44 bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-100"
+          role="img"
+          aria-label={caption}
+        >
+          <defs>
+            <pattern id={`sggrid_${block.id}`} width="16" height="16" patternUnits="userSpaceOnUse">
+              <path d="M 16 0 L 0 0 0 16" fill="none" stroke="rgba(79,70,229,0.08)" strokeWidth="1" />
+            </pattern>
+          </defs>
+          <rect width="400" height="180" fill={`url(#sggrid_${block.id})`} />
+          <rect x="28" y="22" width="344" height="136" rx="10" fill="#ffffff" stroke="#cbd5e1" strokeWidth="1.2" />
+          <rect x="44" y="38" width="92" height="104" rx="6" fill="#eff6ff" stroke="#93c5fd" strokeWidth="1" />
+          <rect x="150" y="38" width="206" height="44" rx="6" fill="#eef2ff" stroke="#a5b4fc" strokeWidth="1" />
+          <rect x="150" y="94" width="98" height="48" rx="6" fill="#f0fdf4" stroke="#86efac" strokeWidth="1" />
+          <rect x="258" y="94" width="98" height="48" rx="6" fill="#fffbeb" stroke="#fcd34d" strokeWidth="1" />
+          <text x="58" y="64" fill="#1e3a8a" fontSize="10" fontFamily="monospace" fontWeight="700">
+            24-COL GRID
+          </text>
+          <text x="164" y="64" fill="#312e81" fontSize="10.5" fontFamily="sans-serif" fontWeight="600">
+            CoreGrid Modular Component Canvas
+          </text>
+          <text x="164" y="122" fill="#166534" fontSize="9.5" fontFamily="monospace">
+            KPI · CHART
+          </text>
+          <text x="272" y="122" fill="#92400e" fontSize="9.5" fontFamily="monospace">
+            FORM · FLOW
+          </text>
+        </svg>
+      );
+    }
+
+    return (
+      <svg
+        viewBox="0 0 400 180"
+        className="w-full h-44 bg-gradient-to-br from-slate-900 via-slate-800 to-blue-950"
+        role="img"
+        aria-label={caption}
+      >
+        <defs>
+          <pattern id={`grid_${block.id}`} width="20" height="20" patternUnits="userSpaceOnUse">
+            <path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgba(148,163,184,0.16)" strokeWidth="1" />
+          </pattern>
+        </defs>
+        <rect width="400" height="180" fill={`url(#grid_${block.id})`} />
+        <rect x="44" y="34" width="140" height="92" rx="8" fill="rgba(37,99,235,0.22)" stroke="#60a5fa" strokeWidth="1.5" />
+        <rect x="216" y="54" width="140" height="72" rx="8" fill="rgba(15,118,110,0.25)" stroke="#2dd4bf" strokeWidth="1.5" />
+        <path d="M 184 80 L 216 90" stroke="#93c5fd" strokeWidth="2" strokeDasharray="4 3" />
+        <circle cx="72" cy="60" r="8" fill="#60a5fa" />
+        <circle cx="244" cy="80" r="8" fill="#2dd4bf" />
+        <text x="64" y="106" fill="#e2e8f0" fontSize="11" fontFamily="monospace">
+          NODE CLUSTER A
+        </text>
+        <text x="236" y="110" fill="#ccfbf1" fontSize="11" fontFamily="monospace">
+          EDGE TELEMETRY
+        </text>
+      </svg>
+    );
+  };
+
   const graphic = safeSrc ? (
     <img src={safeSrc} alt={caption} className="w-full h-44 object-cover" />
   ) : (
-    <svg
-      viewBox="0 0 400 180"
-      className="w-full h-44 bg-gradient-to-br from-slate-900 via-slate-800 to-blue-950"
-      role="img"
-      aria-label={caption}
-    >
-      <defs>
-        <pattern id={`grid_${block.id}`} width="20" height="20" patternUnits="userSpaceOnUse">
-          <path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgba(148,163,184,0.16)" strokeWidth="1" />
-        </pattern>
-      </defs>
-      <rect width="400" height="180" fill={`url(#grid_${block.id})`} />
-      <rect x="44" y="34" width="140" height="92" rx="8" fill="rgba(37,99,235,0.22)" stroke="#60a5fa" strokeWidth="1.5" />
-      <rect x="216" y="54" width="140" height="72" rx="8" fill="rgba(15,118,110,0.25)" stroke="#2dd4bf" strokeWidth="1.5" />
-      <path d="M 184 80 L 216 90" stroke="#93c5fd" strokeWidth="2" strokeDasharray="4 3" />
-      <circle cx="72" cy="60" r="8" fill="#60a5fa" />
-      <circle cx="244" cy="80" r="8" fill="#2dd4bf" />
-      <text x="64" y="106" fill="#e2e8f0" fontSize="11" fontFamily="monospace">
-        NODE CLUSTER A
-      </text>
-      <text x="236" y="110" fill="#ccfbf1" fontSize="11" fontFamily="monospace">
-        EDGE TELEMETRY
-      </text>
-    </svg>
+    renderPresetSvg()
   );
 
   return (
@@ -1466,7 +1553,7 @@ export const GaugeWidget: React.FC<{ block: PageBlock; ctx: WidgetRuntimeContext
   const arcLen = ratio * halfCirc;
 
   return (
-    <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col items-center justify-between text-center">
+    <div className="bg-white border border-slate-200 rounded-xl p-4 h-full flex flex-col items-center justify-between text-center shadow-xs">
       <div className="text-xs font-semibold text-slate-800">{block.title}</div>
       <div className="relative w-40 h-24 mt-2">
         <svg viewBox="0 0 140 80" className="w-full h-full">
@@ -1884,7 +1971,7 @@ export const ResultWidget: React.FC<{ block: PageBlock; ctx: WidgetRuntimeContex
       : 'text-emerald-600';
 
   return (
-    <div className="bg-white border border-slate-200 rounded-xl p-6 text-center space-y-2.5">
+    <div className="bg-white border border-slate-200 rounded-xl p-6 h-full flex flex-col items-center justify-center text-center space-y-2.5 shadow-xs">
       <Icon className={`w-10 h-10 mx-auto ${iconColor}`} />
       <h4 className="text-base font-semibold text-slate-900">{heading}</h4>
       {subTitle && <p className="text-xs text-slate-500 max-w-md mx-auto">{subTitle}</p>}

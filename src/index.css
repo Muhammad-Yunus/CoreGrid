@@ -26,6 +26,7 @@
 
 .cg-grid-24 > .cg-grid-item {
   grid-column: span var(--cg-span, 24) / span var(--cg-span, 24);
+  min-width: 0;
 }
 
 @media (max-width: 767px) {

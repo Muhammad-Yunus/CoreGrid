@@ -1,5 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createBlankWorkspace, createProcurementWorkspace } from '../data/seedWorkspaces';
+import { createProcurementWorkspace } from '../data/seedWorkspaces';
+import {
+  buildWorkspaceFromTemplate,
+  createAssetOpnameWorkspace,
+  createClinicCareWorkspace,
+  createEcommerceOmsWorkspace,
+  createEduLmsWorkspace,
+  createHotelOpsWorkspace,
+  createInsuranceClaimsWorkspace,
+  createIotFleetWorkspace,
+  createProjectPmoWorkspace,
+  createRecruitmentWorkspace,
+  createStyleGuideWorkspace,
+  WorkspaceTemplateId,
+} from '../data/workspaceTemplates';
 import {
   getWorkspaceRoles,
   resolveEmployeeWorkspaceRole,
@@ -95,8 +109,21 @@ function loadInitialState(): StoredState {
   } catch {
     // Fallback to seeded workspace if storage is corrupted
   }
-  const seeded = createProcurementWorkspace();
-  return { workspaces: [seeded], activeId: seeded.id };
+  const seededProcurement = createProcurementWorkspace();
+  const starterWorkspaces = [
+    seededProcurement,
+    createIotFleetWorkspace(),
+    createRecruitmentWorkspace(),
+    createAssetOpnameWorkspace(),
+    createClinicCareWorkspace(),
+    createEcommerceOmsWorkspace(),
+    createProjectPmoWorkspace(),
+    createHotelOpsWorkspace(),
+    createEduLmsWorkspace(),
+    createInsuranceClaimsWorkspace(),
+    createStyleGuideWorkspace(),
+  ];
+  return { workspaces: starterWorkspaces, activeId: seededProcurement.id };
 }
 
 function resolveBranchOrderAndHead(wsCommits: WorkspaceCommit[]): WorkspaceVersionBranch {
@@ -1436,50 +1463,11 @@ export function useCoreGridStore() {
     );
   };
 
-  const createNewBlankWorkspace = (): boolean => {
+  const createWorkspaceFromTemplate = (templateId: WorkspaceTemplateId): boolean => {
     if (!isItUser) return false;
-    const blank = createBlankWorkspace();
-    const count = workspaces.filter((w) => w.name.startsWith('Blank Workspace')).length;
-    if (count > 0) {
-      blank.name = `Blank Workspace ${count + 1}`;
-    }
-    const initCommit = createCommitRecord({
-      parentCommit: null,
-      workspace: blank,
-      message: `Initial baseline for ${blank.name}`,
-      author: actorLabel,
-      type: 'init',
-    });
-    setWorkspaces((prev) => [...prev, blank]);
-    setVersionBranches((prev) => ({
-      ...prev,
-      [blank.id]: { headCommitId: initCommit.id, commits: [initCommit] },
-    }));
-    setActiveWorkspaceId(blank.id);
-    setActiveMemberId('');
-    if (authToken && dbEnabledRef.current) {
-      authFetch(`/api/workspaces/${encodeURIComponent(blank.id)}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(blank),
-      })
-        .then(() =>
-          authFetch('/api/commits', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...initCommit, workspaceId: blank.id }),
-          })
-        )
-        .catch(() => {});
-    }
-    return true;
-  };
-
-  const resetDemo = (): boolean => {
-    if (!isItUser) return false;
-    const seed = createProcurementWorkspace();
-    const fresh: CoreGridWorkspace = {
-      ...seed,
+    const rawCreated = buildWorkspaceFromTemplate(templateId, workspaces);
+    const created: CoreGridWorkspace = {
+      ...rawCreated,
       integrationConfigs: [],
       orgGroups: [],
       positions: [],
@@ -1487,53 +1475,176 @@ export function useCoreGridStore() {
     };
     const initCommit = createCommitRecord({
       parentCommit: null,
-      workspace: fresh,
-      message: `Reset demo baseline (${fresh.name})`,
-      author: 'System',
+      workspace: created,
+      message: `Initial baseline for ${created.name}`,
+      author: actorLabel,
       type: 'init',
     });
-    setWorkspaces((prev) => {
-      const others = prev.filter((w) => w.id !== fresh.id);
-      return [fresh, ...others];
-    });
+    setWorkspaces((prev) => [...prev, created]);
     setVersionBranches((prev) => ({
       ...prev,
-      [fresh.id]: { headCommitId: initCommit.id, commits: [initCommit] },
+      [created.id]: { headCommitId: initCommit.id, commits: [initCommit] },
     }));
-    setActiveWorkspaceId(fresh.id);
+    setActiveWorkspaceId(created.id);
     setActiveRoleState('Admin');
     setActiveMemberId('');
-    setDirtySinceByWs((prev) => {
-      if (!(fresh.id in prev)) return prev;
-      const next = { ...prev };
-      delete next[fresh.id];
-      return next;
-    });
-    setSnoozedUntilByWs((prev) => {
-      if (!(fresh.id in prev)) return prev;
-      const next = { ...prev };
-      delete next[fresh.id];
-      return next;
-    });
-    setCommitModalOpen(false);
-    setCommitPromptTriggered(false);
     if (authToken && dbEnabledRef.current) {
-      authFetch(`/api/workspaces/${encodeURIComponent(fresh.id)}`, {
+      authFetch(`/api/workspaces/${encodeURIComponent(created.id)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(fresh),
+        body: JSON.stringify(created),
       })
         .then(() =>
           authFetch('/api/commits', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...initCommit, workspaceId: fresh.id }),
+            body: JSON.stringify({ ...initCommit, workspaceId: created.id }),
           })
         )
         .catch(() => {});
     }
     return true;
   };
+
+  const createNewBlankWorkspace = (): boolean => {
+    return createWorkspaceFromTemplate('blank');
+  };
+
+  const resetDemo = (): boolean => {
+    if (!isItUser) return false;
+    const templateSeeds: CoreGridWorkspace[] = [
+      createProcurementWorkspace(),
+      createIotFleetWorkspace(),
+      createRecruitmentWorkspace(),
+      createAssetOpnameWorkspace(),
+      createClinicCareWorkspace(),
+      createEcommerceOmsWorkspace(),
+      createProjectPmoWorkspace(),
+      createHotelOpsWorkspace(),
+      createEduLmsWorkspace(),
+      createInsuranceClaimsWorkspace(),
+      createStyleGuideWorkspace(),
+    ].map((ws) => ({
+      ...ws,
+      integrationConfigs: [],
+      orgGroups: [],
+      positions: [],
+      orgMembers: [],
+    }));
+    const templateIds = new Set(templateSeeds.map((w) => w.id));
+    const initCommitsByWsId: Record<string, WorkspaceCommit> = {};
+    for (const ws of templateSeeds) {
+      initCommitsByWsId[ws.id] = createCommitRecord({
+        parentCommit: null,
+        workspace: ws,
+        message: `Reset demo baseline (${ws.name})`,
+        author: 'System',
+        type: 'init',
+      });
+    }
+    const primaryWs = templateSeeds[0];
+
+    setWorkspaces((prev) => {
+      const others = prev.filter((w) => !templateIds.has(w.id));
+      return [...templateSeeds, ...others];
+    });
+    setVersionBranches((prev) => {
+      const next = { ...prev };
+      for (const ws of templateSeeds) {
+        const commit = initCommitsByWsId[ws.id];
+        next[ws.id] = { headCommitId: commit.id, commits: [commit] };
+      }
+      return next;
+    });
+    setActiveWorkspaceId(primaryWs.id);
+    setActiveRoleState('Admin');
+    setActiveMemberId('');
+    setDirtySinceByWs((prev) => {
+      const next = { ...prev };
+      for (const ws of templateSeeds) {
+        delete next[ws.id];
+      }
+      return next;
+    });
+    setSnoozedUntilByWs((prev) => {
+      const next = { ...prev };
+      for (const ws of templateSeeds) {
+        delete next[ws.id];
+      }
+      return next;
+    });
+    setCommitModalOpen(false);
+    setCommitPromptTriggered(false);
+    if (authToken && dbEnabledRef.current) {
+      for (const ws of templateSeeds) {
+        const initCommit = initCommitsByWsId[ws.id];
+        authFetch(`/api/workspaces/${encodeURIComponent(ws.id)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(ws),
+        })
+          .then(() =>
+            authFetch('/api/commits', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ ...initCommit, workspaceId: ws.id }),
+            })
+          )
+          .catch(() => {});
+      }
+    }
+    return true;
+  };
+
+  const deleteWorkspace = useCallback(
+    (workspaceId: string): { ok: boolean; error?: string } => {
+      if (!isItUser) {
+        return { ok: false, error: 'Only IT Users can delete workspaces.' };
+      }
+      if (workspaces.length <= 1) {
+        return { ok: false, error: 'At least one workspace must remain.' };
+      }
+      const target = workspaces.find((w) => w.id === workspaceId);
+      if (!target) {
+        return { ok: false, error: 'Workspace not found.' };
+      }
+      const remaining = workspaces.filter((w) => w.id !== workspaceId);
+      if (activeWorkspaceId === workspaceId && remaining[0]) {
+        skipWsSyncRef.current = true;
+        setActiveWorkspaceId(remaining[0].id);
+        setActiveRoleState('Admin');
+        setActiveMemberId('');
+        setCommitModalOpen(false);
+        setCommitPromptTriggered(false);
+      }
+      setWorkspaces(remaining);
+      setVersionBranches((prev) => {
+        if (!(workspaceId in prev)) return prev;
+        const next = { ...prev };
+        delete next[workspaceId];
+        return next;
+      });
+      setDirtySinceByWs((prev) => {
+        if (!(workspaceId in prev)) return prev;
+        const next = { ...prev };
+        delete next[workspaceId];
+        return next;
+      });
+      setSnoozedUntilByWs((prev) => {
+        if (!(workspaceId in prev)) return prev;
+        const next = { ...prev };
+        delete next[workspaceId];
+        return next;
+      });
+      if (authToken && dbEnabledRef.current) {
+        authFetch(`/api/workspaces/${encodeURIComponent(workspaceId)}`, {
+          method: 'DELETE',
+        }).catch(() => {});
+      }
+      return { ok: true };
+    },
+    [isItUser, workspaces, activeWorkspaceId, authToken]
+  );
 
   const updateGlobalOrgDirectory = useCallback(
     (
@@ -1570,7 +1681,9 @@ export function useCoreGridStore() {
     actorLabel,
     updateActiveWorkspace,
     applyImportedSchema,
+    createWorkspaceFromTemplate,
     createNewBlankWorkspace,
+    deleteWorkspace,
     resetDemo,
     // Global platform governance & configurations (cross-workspace)
     globalConfigs,
